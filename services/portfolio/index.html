@@ -1,3 +1,7 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jeff Nicholson</title>
 <meta name="description" content="Jeff Nicholson, product and AI leader. Builder of Cortex, a personal memory, and Cortex Gateway, the public agent at jeffnicholson.ai/mcp.">
 <meta property="og:title" content="Jeff Nicholson">
@@ -658,12 +662,9 @@ document.addEventListener('mouseover',e=>light(kOf(e)));
 document.addEventListener('focusin',e=>light(kOf(e)));
 document.addEventListener('mouseleave',()=>light(null));
 
-// Live strip. Real numbers from the Gateway audit log on 2026-11-28; the build reads them from a public aggregates endpoint.
-const LIVE={last:'2026-11-27T23:22:38Z',calls:2,queued:1};
-const ago=t=>{const m=Math.max(1,Math.round((Date.now()-Date.parse(t))/60000));return m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago';};
+// Live strip: same-origin health check against the gateway behind this domain.
 const ls=document.getElementById('livestat');
-const paint=()=>{ls.textContent=`last visit ${ago(LIVE.last)}`;ls.title=`${LIVE.calls} calls · ${LIVE.queued} queued`;};
-paint();setInterval(paint,60000);
+fetch('/healthz',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject()).then(j=>{ls.textContent=j.signed?'signed card, answering now':'answering now';}).catch(()=>{ls.textContent='unreachable right now';const lv=document.querySelector('.live');if(lv)lv.style.opacity='.4';});
 // Stream: each agent block arrives line by line the first time it scrolls into view, like a response coming back.
 const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const play=el=>{el.classList.remove('pend');if(calm)return;const n=Math.max(2,Math.round(el.offsetHeight/20));el.animate([{clipPath:'inset(0 0 100% 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:Math.min(900,n*45),easing:`steps(${n})`});};
