@@ -64,6 +64,8 @@ Env:
                            the private key never has to leave the server. Neither = unsigned, no outbound.
   GATEWAY_OUTBOUND_POLICY  outbound policy YAML, inline; or
   GATEWAY_OUTBOUND_POLICY_PATH  path to it (see outbound_policy.example.yaml). Unset = outbound off.
+  GATEWAY_GRANTS           on = enable context grants: owner tools to publish slices and create
+                           grants, and the grant tier at /g/<token>/mcp. Default off.
 
 Discovery (no auth): /.well-known/agent-card.json (A2A Agent Card, JWS-signed when a
 key is set), /.well-known/jwks.json and /.well-known/http-message-signatures-directory
@@ -110,6 +112,7 @@ from public_profile import Profile
 from store import REQUEST_STATUSES, Store
 import takes_loop
 import dashboard
+import grants
 
 # Every public tool and what it may do without the owner. Shown to visitors in
 # each response so an agent knows whether it got an answer or filed a request.
@@ -171,6 +174,7 @@ class Config:
     signing_key: str = ""
     signing_key_path: str = ""
     outbound_policy: str = ""
+    grants_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -220,6 +224,7 @@ class Config:
             signing_key=e.get("GATEWAY_SIGNING_KEY", "").strip(),
             signing_key_path=e.get("GATEWAY_SIGNING_KEY_PATH", "/data/signing.key").strip(),
             outbound_policy=policy,
+            grants_enabled=e.get("GATEWAY_GRANTS", "").strip().lower() in ("1", "on", "true", "yes"),
         )
 
 
@@ -292,8 +297,13 @@ class Gateway:
             streamable_http_path=f"/{cfg.triage_secret}/mcp",
         ) if cfg.triage_secret else None
         self._owner_tokens = takes_loop.gap_tokens(cfg.owner_name)
+        # Grant tier: one named grantee reads owner-published slices at
+        # /g/<token>/mcp. Off unless GATEWAY_GRANTS=on.
+        self.grant = grants.build_server(self, security) if cfg.grants_enabled else None
         self._register_public_tools()
         self._register_owner_tools()
+        if self.grant:
+            grants.register_owner_tools(self)
         self._register_owner_take_tools()
         if self.triage:
             self._register_triage_tools()
@@ -398,7 +408,7 @@ class Gateway:
                 payload["permission"] = TOOL_PERMISSIONS.get(tool, "queued")
             return json.dumps(payload, default=str)
 
-        if tier == "public":
+        if tier in ("public", "grant"):
             who = caller.get("rate_key") or caller["client"]
             wait = self.limiter.check(f"calls:{who}", self.cfg.calls_per_10min, 600)
             if not wait and write:
@@ -971,11 +981,12 @@ class Gateway:
         public_app = self.public.streamable_http_app()
         owner_app = self.owner.streamable_http_app()
         triage_routes = self.triage.streamable_http_app().routes if self.triage else []
+        grant_routes = grants.routes(self, self.grant) if self.grant else []
 
         @contextlib.asynccontextmanager
         async def lifespan(_app):
             async with contextlib.AsyncExitStack() as stack:
-                for srv in (self.public, self.owner, self.triage):
+                for srv in (self.public, self.owner, self.triage, self.grant):
                     if srv:
                         await stack.enter_async_context(srv.session_manager.run())
                 yield
@@ -1003,7 +1014,7 @@ class Gateway:
 
         return Starlette(
             routes=[Route("/healthz", healthz), *well_known, *dashboard.routes(self),
-                    *public_app.routes, *owner_app.routes, *triage_routes],
+                    *public_app.routes, *owner_app.routes, *triage_routes, *grant_routes],
             lifespan=lifespan,
         )
 

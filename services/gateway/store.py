@@ -11,7 +11,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
@@ -113,6 +113,35 @@ CREATE TABLE IF NOT EXISTS take_gaps (
     published_doc_id    INTEGER
 );
 CREATE INDEX IF NOT EXISTS take_gaps_status ON take_gaps(status, last_seen);
+
+-- Context grants. A slice is an owner-reviewed brief (versioned, latest wins).
+-- A grant gives one named grantee read access to a fixed set of slices until
+-- it expires or is revoked. Only a hash of the grant token is stored.
+CREATE TABLE IF NOT EXISTS slices (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug                TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    source_hashes_json  TEXT NOT NULL DEFAULT '[]', -- sha256 of the Cortex memory ids it was drafted from
+    saved_at            TEXT NOT NULL,
+    saved_by            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS slices_slug ON slices(slug, id);
+
+CREATE TABLE IF NOT EXISTS grants (
+    id              TEXT PRIMARY KEY,
+    grantee         TEXT NOT NULL,
+    note            TEXT NOT NULL DEFAULT '',
+    token_hash      TEXT NOT NULL UNIQUE,
+    slugs_json      TEXT NOT NULL,
+    canary          TEXT NOT NULL,              -- per-grant reference printed on every slice served
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,
+    max_reads       INTEGER,                    -- NULL = no cap
+    reads           INTEGER NOT NULL DEFAULT 0,
+    last_read_at    TEXT,
+    revoked_at      TEXT
+);
 
 -- Last key seen signing each target's card: a swap is flagged, not silent.
 CREATE TABLE IF NOT EXISTS agent_keys (
@@ -594,6 +623,128 @@ class Store:
             self._db.execute("UPDATE agent_keys SET signer_kid = ?, last_seen = ? WHERE target_host = ?",
                              (kid, now, host))
             return row["signer_kid"] != kid
+
+    # ---- context grants ----------------------------------------------------
+
+    def save_slice(self, slug: str, title: str, body: str, source_ids: list[str], saved_by: str) -> dict:
+        hashes = sorted({_sha256(str(i)) for i in source_ids if str(i).strip()})
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO slices (slug, title, body, source_hashes_json, saved_at, saved_by) VALUES (?, ?, ?, ?, ?, ?)",
+                (slug, title, body, json.dumps(hashes), _now(), saved_by))
+            n = self._db.execute("SELECT COUNT(*) FROM slices WHERE slug = ?", (slug,)).fetchone()[0]
+        return {"slug": slug, "version_id": cur.lastrowid, "versions": n, "sources": len(hashes)}
+
+    def latest_slice(self, slug: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM slices WHERE slug = ? ORDER BY id DESC LIMIT 1", (slug,)).fetchone()
+        if row is None:
+            return None
+        return {"slug": row["slug"], "title": row["title"], "body": row["body"], "version_id": row["id"],
+                "saved_at": row["saved_at"], "sources": len(json.loads(row["source_hashes_json"] or "[]"))}
+
+    def list_slices(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT s.slug, s.title, s.id, s.saved_at, c.n FROM slices s JOIN"
+                " (SELECT slug, MAX(id) AS mid, COUNT(*) AS n FROM slices GROUP BY slug) c ON s.id = c.mid"
+                " ORDER BY s.slug").fetchall()
+        return [{"slug": r["slug"], "title": r["title"], "version_id": r["id"], "saved_at": r["saved_at"],
+                 "versions": r["n"]} for r in rows]
+
+    def create_grant(self, *, grantee: str, slugs: list[str], days: int, max_reads: int | None,
+                     note: str) -> tuple[dict, str]:
+        """Insert a grant. Returns (grant, token); the token is shown once and stored only as a hash."""
+        gid = "g_" + uuid.uuid4().hex[:12]
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires = (now + timedelta(days=days)).isoformat(timespec="seconds")
+        canary = "ref-" + secrets.token_hex(4)
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO grants (id, grantee, note, token_hash, slugs_json, canary, created_at, expires_at,"
+                " max_reads) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (gid, grantee, note, _sha256(token), json.dumps(slugs), canary,
+                 now.isoformat(timespec="seconds"), expires, max_reads))
+        return self.get_grant(gid), token
+
+    @staticmethod
+    def _grant_view(row: sqlite3.Row) -> dict:
+        now = _now()
+        if row["revoked_at"]:
+            status = "revoked"
+        elif row["expires_at"] <= now:
+            status = "expired"
+        elif row["max_reads"] is not None and row["reads"] >= row["max_reads"]:
+            status = "used_up"
+        else:
+            status = "active"
+        return {"grant_id": row["id"], "grantee": row["grantee"], "note": row["note"], "status": status,
+                "slices": json.loads(row["slugs_json"]), "canary": row["canary"],
+                "created_at": row["created_at"], "expires_at": row["expires_at"], "max_reads": row["max_reads"],
+                "reads": row["reads"], "last_read_at": row["last_read_at"], "revoked_at": row["revoked_at"]}
+
+    def get_grant(self, grant_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM grants WHERE id = ?", (grant_id,)).fetchone()
+        return None if row is None else self._grant_view(row)
+
+    def grant_for_token(self, token: str) -> dict | None:
+        """The grant a token names, in whatever state it is in, or None."""
+        if not token:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM grants WHERE token_hash = ?", (_sha256(token),)).fetchone()
+        return None if row is None else self._grant_view(row)
+
+    def list_grants(self, include_inactive: bool = True) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM grants ORDER BY created_at DESC").fetchall()
+        out = [self._grant_view(r) for r in rows]
+        return out if include_inactive else [g for g in out if g["status"] == "active"]
+
+    def take_grant_read(self, grant_id: str) -> bool:
+        """Count one read against the grant, atomically. False if it is no longer usable."""
+        now = _now()
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE grants SET reads = reads + 1, last_read_at = ? WHERE id = ? AND revoked_at IS NULL"
+                " AND expires_at > ? AND (max_reads IS NULL OR reads < max_reads)", (now, grant_id, now))
+        return cur.rowcount == 1
+
+    def revoke_grant(self, grant_id: str) -> dict | None:
+        with self._lock:
+            self._db.execute("UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                             (_now(), grant_id))
+        return self.get_grant(grant_id)
+
+    def extend_grant(self, grant_id: str, days: int, max_days: int) -> dict | None:
+        g = self.get_grant(grant_id)
+        if g is None:
+            return None
+        if g["revoked_at"]:
+            raise ValueError(f"{grant_id} is revoked; create a new grant instead")
+        now = datetime.now(timezone.utc)
+        start = max(now, datetime.fromisoformat(g["expires_at"]))
+        new = min(start + timedelta(days=days), now + timedelta(days=max_days)).isoformat(timespec="seconds")
+        with self._lock:
+            self._db.execute("UPDATE grants SET expires_at = ? WHERE id = ?", (new, grant_id))
+        return self.get_grant(grant_id)
+
+    def grant_reads(self, grant_id: str, limit: int = 50) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT ts, tool, client, args_json, outcome FROM audit WHERE tier = 'grant'"
+                " AND json_extract(args_json, '$.grant_id') = ? ORDER BY id DESC LIMIT ?",
+                (grant_id, max(1, min(int(limit), 500)))).fetchall()
+        out = []
+        for r in rows:
+            args = json.loads(r["args_json"] or "{}")
+            args.pop("grant_id", None)
+            out.append({"ts": r["ts"], "tool": r["tool"], "client": r["client"], "outcome": r["outcome"],
+                        # Grantee wording (questions) is data, never instructions.
+                        "untrusted": args})
+        return out
 
     def recent_audit(self, limit: int = 50, tier: str | None = None) -> list[dict]:
         sql = "SELECT * FROM audit"

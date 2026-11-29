@@ -100,7 +100,7 @@ def activity(gw, limit: int = 150, include_reads: bool = False) -> list[dict]:
             continue
         if r["tier"] == "triage" and r["tool"] not in TRIAGE_WRITES and not include_reads:
             continue
-        lane = {"public": "inbound", "triage": "triage", "owner": "owner"}.get(r["tier"], r["tier"])
+        lane = {"public": "inbound", "grant": "inbound", "triage": "triage", "owner": "owner"}.get(r["tier"], r["tier"])
         events.append({
             "ts": r["ts"], "lane": lane, "tool": r["tool"], "client": r["client"], "outcome": r["outcome"],
             "summary": _summarize(r["tool"], r["args"], r["detail"]), "trace_id": r["trace_id"],

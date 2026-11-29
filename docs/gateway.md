@@ -185,6 +185,31 @@ edited, reordered or deleted row (other than the newest) shows up as
 `chain_intact: false` in `outbound_activity`. Each target's card signing key
 is pinned on first contact, and a changed key is flagged as `key_changed`.
 
+## Context grants
+
+Off unless `GATEWAY_GRANTS=on`. A grant is the middle tier between the public
+profile and nothing: one named person's agent gets read access to a few briefs
+you chose, until the grant expires (default 14 days, max 90), runs out of reads,
+or you revoke it.
+
+1. Draft a brief (a *slice*) in your own Claude session from your memory, and read it.
+2. Publish it with the owner tool `publish_slice` (`## Heading` sections, 4,000 words max).
+   Grantees see it word for word. Republishing makes a new version; the latest wins.
+3. `create_grant(grantee, slices, days)` returns a connector URL, once. Send it yourself.
+4. The grantee adds it as a custom connector. Their agent gets `list_slices`,
+   `read_slice`, `ask_slice` and `leave_message`, nothing else.
+5. `list_grants`, `grant_activity`, `extend_grant`, `revoke_grant` on the owner connector.
+
+The token in the URL is stored only as a hash and is checked on every request,
+so a revoke lands on the next call. Every slice served carries a per-grant
+reference line, so a forwarded copy traces back to its grant. Like the public
+tier, grants have no path into the memory corpus: they serve only published
+slice text. The triage tier gets no grant tools.
+
+The URL uses the origin you reached the owner connector on, so it routes
+wherever your owner connector does, even if your public domain sits behind an
+edge that forwards only `/mcp` and `/.well-known/`.
+
 ## Connect
 
 - Visitors: `https://<gateway-host>/mcp`. Add `?client=<name>` so the audit
