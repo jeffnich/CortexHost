@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { feedUrl, fetchAccessFeed } from "../api.js";
-import { Badge, Button, Card, Check, Empty, ErrorNote, SectionTitle, fmtTime, groupByDay } from "../ui.jsx";
+import { Badge, Button, Empty, ErrorNote, PageTitle, Section, Who, fmtTime, groupByDay, inputCls } from "../ui.jsx";
 
 const KINDS = [
   { key: "read", label: "Reads", color: "var(--series-1)" },
@@ -23,93 +23,89 @@ export default function Access() {
   const byClient = useMemo(() => {
     const m = {};
     for (const e of data?.entries || []) {
-      const c = (m[e.client] ||= { client: e.client, read: 0, write: 0, memories: new Set(), last: e.ts });
+      const c = (m[e.client] ||= { client: e.client, read: 0, write: 0, memories: new Set() });
       c[e.kind] = (c[e.kind] || 0) + 1;
       e.memory_ids.forEach((id) => c.memories.add(id));
     }
     return Object.values(m).sort((a, b) => b.read + b.write - (a.read + a.write));
   }, [data]);
 
+  const save = () => { feedUrl.set(draft.trim()); setUrl(draft.trim()); };
+
   if (!url) {
     return (
-      <Card>
-        <SectionTitle title="Connect the memory access feed"
-          sub="Cortex MCP records which app read or wrote which memory. Paste its feed URL once." />
-        <p className="mb-3 text-sm text-neutral-600 dark:text-neutral-400">
-          It's your Cortex MCP connector URL with <span className="mono">/mcp</span> swapped for{" "}
-          <span className="mono">/access.json</span>. It stays in this browser only; the public gateway never sees it.
-        </p>
-        <FeedForm draft={draft} setDraft={setDraft} onSave={() => { feedUrl.set(draft.trim()); setUrl(draft.trim()); }} />
-      </Card>
+      <div>
+        <PageTitle title="Who touched your memory."
+          sub="Cortex records every read and write with the app that made it. Connect its feed once to see it here." />
+        <Section label="Connect the access feed">
+          <ol className="space-y-3 py-5 text-[15px]">
+            <li className="grid grid-cols-[2rem_minmax(0,1fr)]"><span className="font-mono font-semibold text-accent">01</span>
+              Copy your Cortex memory connector URL from claude.ai, Settings, Connectors.</li>
+            <li className="grid grid-cols-[2rem_minmax(0,1fr)]"><span className="font-mono font-semibold text-accent">02</span>
+              <span>Swap the <span className="font-mono">/mcp</span> at the end for <span className="font-mono">/access.json</span> and paste it below.</span></li>
+          </ol>
+          <FeedForm draft={draft} setDraft={setDraft} onSave={save} />
+          <p className="mt-3 text-[13px] text-mute">It stays in this browser. The public gateway never sees where your memory lives.</p>
+        </Section>
+      </div>
     );
   }
 
   const max = Math.max(1, ...byClient.map((c) => c.read + c.write));
   const entries = (data?.entries || []).filter((e) => !client || e.client === client);
+  const writes = (data?.entries || []).filter((e) => e.kind === "write").length;
 
   return (
-    <div className="space-y-4">
+    <div>
+      <PageTitle title="Who touched your memory."
+        sub={data ? `${byClient.length} ${byClient.length === 1 ? "app" : "apps"} in the last ${data.entries.length} calls, ${writes} of them writes. ${data.chain.intact ? `Log untampered, ${data.chain.checked} entries re-hashed.` : `Log chain broken at entry #${data.chain.broken_at}.`}` : null} />
       <ErrorNote error={error && new Error(`Couldn't read the access feed: ${error.message}`)} />
+
       {data && (
-        <div className="grid gap-4 md:grid-cols-[1fr_2fr]">
-          <div className="space-y-2">
-            <Check ok={data.chain.intact} label={data.chain.intact ? "Access log untampered" : "Access log chain broken"}
-              detail={data.chain.intact ? `${data.chain.checked} entries verified` : `First bad entry #${data.chain.broken_at}`} />
-            <Card className="!p-3 text-xs text-neutral-500">
-              Every read and write through Cortex MCP is recorded with the app that made it. Showing the latest {data.entries.length}.
-            </Card>
-          </div>
-          <Card>
-            <SectionTitle title="Who touched your memory" sub="Tool calls per app, and how many distinct memories each saw" />
-            <div className="mb-2 flex gap-4 text-xs text-neutral-600 dark:text-neutral-400">
-              {KINDS.map((k) => (
-                <span key={k.key} className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: k.color }} />{k.label}</span>
-              ))}
-            </div>
-            {byClient.length === 0 && <Empty>No access recorded yet.</Empty>}
-            <ul className="space-y-2">
-              {byClient.map((c) => (
-                <li key={c.client}>
-                  <button onClick={() => setClient(client === c.client ? "" : c.client)}
-                    className={`w-full rounded-md p-1 text-left ${client === c.client ? "bg-neutral-100 dark:bg-neutral-800" : ""}`}
-                    title={`${c.read} reads, ${c.write} writes, ${c.memories.size} memories`}>
-                    <div className="mb-1 flex justify-between text-sm">
-                      <span className="font-medium">{c.client}</span>
-                      <span className="tabular-nums text-neutral-500">{c.read} reads · {c.write} writes · {c.memories.size} memories</span>
-                    </div>
-                    <div className="flex h-2.5 gap-[2px]">
-                      {KINDS.map((k) => c[k.key] > 0 && (
-                        <div key={k.key} className="h-full first:rounded-l last:rounded-r" style={{ width: `${(c[k.key] / max) * 100}%`, background: k.color }} />
-                      ))}
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
+        <Section label="By app" aside={
+          <span className="flex gap-4">
+            {KINDS.map((k) => (
+              <span key={k.key} className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: k.color }} />{k.label}</span>
+            ))}
+          </span>
+        }>
+          {byClient.length === 0 && <Empty>No access recorded yet.</Empty>}
+          {byClient.map((c) => (
+            <button key={c.client} onClick={() => setClient(client === c.client ? "" : c.client)} aria-pressed={client === c.client}
+              title={`${c.read} reads, ${c.write} writes, ${c.memories.size} memories`}
+              className={`grid w-full grid-cols-1 items-center gap-x-6 gap-y-2 border-b border-rule py-4 text-left transition sm:grid-cols-[12rem_minmax(0,1fr)_auto] ${client === c.client ? "bg-accent-wash" : "hover:bg-wash/60"}`}>
+              <span className="font-display text-[18px] font-extrabold tracking-[-0.01em]">{c.client}</span>
+              <span className="flex h-3 gap-[2px]">
+                {KINDS.map((k) => c[k.key] > 0 && (
+                  <span key={k.key} className="h-full first:rounded-l-sm last:rounded-r-sm" style={{ width: `${(c[k.key] / max) * 100}%`, background: k.color }} />
+                ))}
+              </span>
+              <span className="whitespace-nowrap font-mono text-[12.5px] tabular-nums text-mute sm:text-right">
+                {c.read} reads · {c.write} writes · {c.memories.size} memories
+              </span>
+            </button>
+          ))}
+        </Section>
       )}
 
       {data && (
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium">{client ? `Only ${client}` : "Every access"}</h3>
-          {client && <Button onClick={() => setClient("")}>Show all apps</Button>}
+        <div className="mb-3 mt-12 flex items-center justify-between">
+          <h2 className="text-[15px] font-semibold text-mute">{client ? `Every call from ${client}` : "Every call"}</h2>
+          {client && <Button variant="ghost" onClick={() => setClient("")}>Show all apps</Button>}
         </div>
       )}
-      {groupByDay(entries).map((g) => (
-        <div key={g.day}>
-          <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-neutral-500">{g.label}</h3>
-          <Card className="divide-y divide-neutral-100 !p-0 dark:divide-neutral-800">
+      <div className="space-y-8">
+        {groupByDay(entries).map((g) => (
+          <Section key={g.day} label={g.label} aside={`${g.items.length}`}>
             {g.items.map((e) => <AccessRow key={e.id} e={e} />)}
-          </Card>
-        </div>
-      ))}
+          </Section>
+        ))}
+      </div>
 
-      <details className="text-sm">
-        <summary className="cursor-pointer text-neutral-500">Feed settings</summary>
-        <div className="mt-2">
-          <FeedForm draft={draft} setDraft={setDraft} onSave={() => { feedUrl.set(draft.trim()); setUrl(draft.trim()); }}
-            onClear={() => { feedUrl.set(""); setUrl(""); setDraft(""); }} />
+      <details className="mt-12 border-t border-rule pt-4 text-[14px]">
+        <summary className="cursor-pointer font-semibold text-mute hover:text-ink">Feed settings</summary>
+        <div className="mt-3 max-w-2xl">
+          <FeedForm draft={draft} setDraft={setDraft} onSave={save} onClear={() => { feedUrl.set(""); setUrl(""); setDraft(""); }} />
         </div>
       </details>
     </div>
@@ -118,22 +114,23 @@ export default function Access() {
 
 function AccessRow({ e }) {
   const [open, setOpen] = useState(false);
+  const n = e.memory_ids.length;
   return (
-    <button onClick={() => setOpen(!open)} className="block w-full px-4 py-2.5 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/50">
-      <div className="flex items-start gap-3">
-        <Badge tone={e.kind === "write" ? "warn" : "info"}>{e.kind}</Badge>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm"><span className="font-medium">{e.client}</span> <span className="mono text-xs text-neutral-500">{e.tool}</span></div>
-          <div className={`text-xs text-neutral-500 ${open ? "break-words" : "truncate"}`}>
-            {e.memory_ids.length ? `${e.memory_ids.length} ${e.memory_ids.length === 1 ? "memory" : "memories"}` : "no memories returned"}
-            {e.detail ? ` · ${e.detail}` : ""}
-          </div>
-          {open && e.memory_ids.length > 0 && (
-            <div className="mono mt-1 break-all text-[11px] text-neutral-400">{e.memory_ids.join(" ")}</div>
-          )}
-        </div>
-        <span className="shrink-0 text-xs tabular-nums text-neutral-500">{fmtTime(e.ts)}</span>
-      </div>
+    <button onClick={() => setOpen(!open)} aria-expanded={open}
+      className="grid w-full grid-cols-[4.5rem_minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-rule py-3 text-left transition hover:bg-wash/60 sm:grid-cols-[5rem_10rem_minmax(0,1fr)_auto]">
+      <span className="font-mono text-[12px] tabular-nums text-mute">{fmtTime(e.ts)}</span>
+      <span className="col-start-2 row-start-1 sm:col-start-2"><Who>{e.client}</Who></span>
+      <span className="col-span-3 col-start-1 min-w-0 sm:col-span-1 sm:col-start-3 sm:row-start-1">
+        <span className={`block text-[15px] ${open ? "break-words" : "truncate"}`}>
+          <span className="font-mono text-[13px]">{e.tool}</span>
+          {e.detail ? <span className="text-body"> · {e.detail}</span> : null}
+        </span>
+        <span className="block text-[13px] text-mute">{n ? `${n} ${n === 1 ? "memory" : "memories"}` : "no memories returned"}</span>
+        {open && n > 0 && <span className="mt-1 block break-all font-mono text-[11px] text-mute">{e.memory_ids.join(" ")}</span>}
+      </span>
+      <span className="col-start-3 row-start-1 justify-self-end sm:col-start-4">
+        <Badge tone={e.kind === "write" ? "warn" : "neutral"}>{e.kind === "write" ? "Write" : "Read"}</Badge>
+      </span>
     </button>
   );
 }
@@ -142,9 +139,8 @@ function FeedForm({ draft, setDraft, onSave, onClear }) {
   const valid = /^https:\/\/.+\/access\.json$/.test(draft.trim()) || /^http:\/\/localhost[:/]/.test(draft.trim());
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (valid) onSave(); }} className="flex flex-wrap gap-2">
-      <input value={draft} onChange={(e) => setDraft(e.target.value)} type="url" autoComplete="off"
-        placeholder="https://…/<secret>/access.json"
-        className="mono min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950" />
+      <input value={draft} onChange={(e) => setDraft(e.target.value)} type="url" autoComplete="off" aria-label="Access feed URL"
+        placeholder="https://…/<secret>/access.json" className={`${inputCls} min-w-0 flex-1 font-mono text-[13px]`} />
       <Button variant="primary" type="submit" disabled={!valid}>Save</Button>
       {onClear && <Button type="button" onClick={onClear}>Forget</Button>}
     </form>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { Badge, Button, Card, Empty, ErrorNote, Segmented, timeAgo } from "../ui.jsx";
+import { Badge, Button, Empty, ErrorNote, PageTitle, Section, Segmented, Who, inputCls, timeAgo } from "../ui.jsx";
 import TakeDrafts from "./TakeDrafts.jsx";
 
 const VERDICT = {
@@ -9,9 +9,15 @@ const VERDICT = {
   suggest_decline: { tone: "warn", label: "Suggest decline" },
   noise: { tone: "neutral", label: "Noise" },
 };
-const STATUSES = ["pending", "approved", "declined", "done", ""];
+const STATUSES = [
+  { value: "pending", label: "Waiting" },
+  { value: "approved", label: "Approved" },
+  { value: "declined", label: "Declined" },
+  { value: "done", label: "Done" },
+  { value: "", label: "All" },
+];
 
-// Escalations first, then by priority, then newest; untriaged sits after escalations.
+// Escalations first, then untriaged, then by verdict and priority, newest first.
 function rank(r) {
   const t = r.triage;
   if (!t) return [1, 2];
@@ -19,7 +25,9 @@ function rank(r) {
   return [v, t.priority || 3];
 }
 
-export default function Inbox({ onChange }) {
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+export default function Inbox({ overview, onChange }) {
   const [status, setStatus] = useState("pending");
   const [rows, setRows] = useState(null);
   const [error, setError] = useState(null);
@@ -32,31 +40,43 @@ export default function Inbox({ onChange }) {
     return a1 - b1 || a2 - b2 || b.created_at.localeCompare(a.created_at);
   });
 
+  const n = (overview?.pending || 0) + (overview?.take_drafts || 0);
+  const title = !overview ? "Inbox" : n === 0 ? "Nothing needs you." : `${plural(n, "thing needs", "things need")} you.`;
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented value={status} onChange={setStatus}
-          options={STATUSES.map((s) => ({ value: s, label: s ? s[0].toUpperCase() + s.slice(1) : "All" }))} />
-        <p className="text-xs text-neutral-500">Nothing is sent or booked until you decide here.</p>
-      </div>
+    <div>
+      <PageTitle title={title}
+        sub="Requests other agents left for you, sorted by what your triage agent thinks matters. Nothing is sent, booked or published until you decide here." />
+
       {status === "pending" && <TakeDrafts onChange={onChange} />}
-      <ErrorNote error={error} />
-      {sorted && sorted.length === 0 && <Empty>No {status || ""} requests.</Empty>}
-      {sorted?.map((r) => (
-        <RequestCard key={r.request_id} r={r} onDone={() => { load(); onChange?.(); }} />
-      ))}
+
+      <Section
+        label="Requests"
+        aside={<Segmented value={status} onChange={setStatus} options={STATUSES} />}
+        className="mt-10"
+      >
+        <ErrorNote error={error} />
+        {sorted && sorted.length === 0 && (
+          <Empty>{status === "pending" ? "No requests waiting. Your agent is handling the rest." : "None here."}</Empty>
+        )}
+        {sorted?.map((r, i) => (
+          <RequestRow key={r.request_id} r={r} startOpen={status === "pending" && i === 0}
+            onDone={() => { load(); onChange?.(); }} />
+        ))}
+      </Section>
     </div>
   );
 }
 
-function RequestCard({ r, onDone }) {
+function RequestRow({ r, startOpen, onDone }) {
   const u = r.untrusted || {};
   const t = r.triage;
   const [reply, setReply] = useState(r.reply ?? t?.draft_reply ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [open, setOpen] = useState(r.status === "pending");
+  const [open, setOpen] = useState(startOpen);
   const pending = r.status === "pending";
+  const v = t && VERDICT[t.verdict];
 
   const decide = async (decision) => {
     setBusy(true);
@@ -66,65 +86,75 @@ function RequestCard({ r, onDone }) {
   };
 
   return (
-    <Card>
-      <button className="flex w-full items-start justify-between gap-3 text-left" onClick={() => setOpen(!open)}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge>{r.kind === "meeting" ? "Meeting request" : "Message"}</Badge>
-            {t && VERDICT[t.verdict] && <Badge tone={VERDICT[t.verdict].tone}>{VERDICT[t.verdict].label} · P{t.priority}</Badge>}
-            {!t && pending && <Badge tone="neutral">Not triaged</Badge>}
-            {!pending && <Badge tone={r.status === "declined" ? "warn" : "good"}>{r.status}</Badge>}
-          </div>
-          <div className="mt-1.5 truncate font-medium">{u.subject}</div>
-          <div className="text-xs text-neutral-500">
-            from {u.from_name} · via {r.client} · {timeAgo(r.created_at)}
-          </div>
+    <article className={`rowin border-b border-rule ${open ? "bg-paper" : ""}`}>
+      <button onClick={() => setOpen(!open)} aria-expanded={open}
+        className="grid w-full grid-cols-1 gap-x-6 gap-y-1 py-5 text-left md:grid-cols-[9rem_minmax(0,1fr)_auto]">
+        <div className="flex items-baseline gap-2 md:block">
+          <Who accent={t?.verdict === "escalate"}>{r.kind === "meeting" ? "Meeting" : "Message"}</Who>
+          <div className="font-mono text-[12px] text-mute md:mt-1">{timeAgo(r.created_at)}</div>
         </div>
-        <span className="text-neutral-400" aria-hidden>{open ? "▾" : "▸"}</span>
+        <div className="min-w-0">
+          <h3 className="font-display text-[21px] font-extrabold leading-tight tracking-[-0.015em] sm:text-[24px]">{u.subject}</h3>
+          <p className="mt-1 text-[14px] text-mute">
+            {u.from_name} <span aria-hidden>·</span> via {r.client}
+          </p>
+          {t?.summary && !open && <p className="mt-2 line-clamp-2 text-[15px] text-body">{t.summary}</p>}
+        </div>
+        <div className="flex flex-wrap items-start gap-1.5 md:justify-end">
+          {v && <Badge tone={v.tone}>{v.label}{t.priority ? ` · P${t.priority}` : ""}</Badge>}
+          {!t && pending && <Badge>Not triaged</Badge>}
+          {!pending && <Badge tone={r.status === "declined" ? "warn" : "good"}>{r.status}</Badge>}
+        </div>
       </button>
 
       {open && (
-        <div className="mt-3 space-y-3">
-          {t && (
-            <div className="rounded-lg bg-neutral-50 p-3 text-sm dark:bg-neutral-950">
-              <div className="text-xs font-medium uppercase tracking-wide text-neutral-500">Your triage agent</div>
-              <p className="mt-1">{t.summary}</p>
-              {t.rationale && <p className="mt-1 text-xs text-neutral-500">Why: {t.rationale}</p>}
-            </div>
-          )}
+        <div className="grid gap-x-6 pb-6 md:grid-cols-[9rem_minmax(0,1fr)]">
+          <div className="hidden md:block" />
+          <div className="space-y-5">
+            {t && (
+              <div className="border-l-[3px] border-accent pl-4">
+                <Who>Your triage agent</Who>
+                <p className="mt-1 text-[16px]">{t.summary}</p>
+                {t.rationale && <p className="mt-1 text-[14px] text-mute">Why: {t.rationale}</p>}
+              </div>
+            )}
 
-          {/* Visitor-written text: shown as plain text, never rendered as markup. */}
-          <div className="border-l-2 border-amber-400 pl-3">
-            <div className="text-xs font-medium text-amber-700 dark:text-amber-400">Written by the visitor, unverified</div>
-            <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
-              <dt className="text-neutral-500">Name</dt><dd className="break-words">{u.from_name}</dd>
-              <dt className="text-neutral-500">Contact</dt><dd className="break-all">{u.from_contact}</dd>
-              {u.proposed_times?.length > 0 && <><dt className="text-neutral-500">Times</dt><dd>{[].concat(u.proposed_times).join(", ")}</dd></>}
-              {u.duration_minutes && <><dt className="text-neutral-500">Length</dt><dd>{u.duration_minutes} min</dd></>}
-            </dl>
-            {u.body && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{u.body}</p>}
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-neutral-500" htmlFor={`reply-${r.request_id}`}>
-              Reply the requester sees {t?.draft_reply && pending ? "(drafted by triage, edit freely)" : ""}
-            </label>
-            <textarea id={`reply-${r.request_id}`} value={reply} onChange={(e) => setReply(e.target.value)} rows={3}
-              disabled={!pending}
-              className="mt-1 w-full rounded-lg border border-neutral-300 bg-white p-2 text-sm outline-none focus:border-neutral-500 disabled:opacity-70 dark:border-neutral-700 dark:bg-neutral-950" />
-          </div>
-          <ErrorNote error={error} />
-          {pending && (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="primary" disabled={busy} onClick={() => decide("approved")}>Approve</Button>
-              <Button variant="danger" disabled={busy} onClick={() => decide("declined")}>Decline</Button>
-              <Button disabled={busy} onClick={() => decide("done")}>Mark done</Button>
-              <span className="self-center text-xs text-neutral-500">Approving records it. Put meetings on your calendar yourself.</span>
+            {/* Visitor-written text: plain text only, never rendered as markup. */}
+            <div className="rounded-xl bg-wash p-4">
+              <Who>From the visitor · unverified</Who>
+              <dl className="mt-2 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-[14px]">
+                <dt className="text-mute">Name</dt><dd className="break-words">{u.from_name}</dd>
+                <dt className="text-mute">Contact</dt><dd className="break-all font-mono text-[13px]">{u.from_contact}</dd>
+                {u.proposed_times?.length > 0 && <><dt className="text-mute">Times</dt><dd>{[].concat(u.proposed_times).join(", ")}</dd></>}
+                {u.duration_minutes && <><dt className="text-mute">Length</dt><dd>{u.duration_minutes} min</dd></>}
+              </dl>
+              {u.body && <p className="mt-3 whitespace-pre-wrap break-words text-[15px] text-body">{u.body}</p>}
             </div>
-          )}
-          <div className="mono text-[11px] text-neutral-400">{r.request_id}</div>
+
+            <div>
+              <label className="mb-1.5 block text-[14px] font-semibold" htmlFor={`reply-${r.request_id}`}>
+                Your reply{" "}
+                <span className="font-normal text-mute">
+                  {pending ? (t?.draft_reply ? "· drafted by triage, edit freely" : "· optional, they see it when they check") : ""}
+                </span>
+              </label>
+              <textarea id={`reply-${r.request_id}`} value={reply} onChange={(e) => setReply(e.target.value)} rows={3}
+                disabled={!pending} className={`${inputCls} disabled:opacity-70`} />
+            </div>
+
+            <ErrorNote error={error} />
+            {pending && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="primary" disabled={busy} onClick={() => decide("approved")}>Approve</Button>
+                <Button variant="danger" disabled={busy} onClick={() => decide("declined")}>Decline</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => decide("done")}>Mark done</Button>
+                <span className="text-[13px] text-mute">Approving records it. Put meetings on your calendar yourself.</span>
+              </div>
+            )}
+            <div className="font-mono text-[11px] text-mute">{r.request_id}</div>
+          </div>
         </div>
       )}
-    </Card>
+    </article>
   );
 }

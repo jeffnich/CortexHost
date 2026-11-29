@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { Badge, Button, Card, Empty, ErrorNote, SectionTitle, Segmented, timeAgo, unwrap } from "../ui.jsx";
+import { Badge, Button, Empty, ErrorNote, PageTitle, Section, Segmented, Who, inputCls, timeAgo, unwrap } from "../ui.jsx";
 
 const TOOL_TEXT = {
   ask_about_owner: "Answers from your profile, word for word",
@@ -13,11 +13,11 @@ const TOOL_TEXT = {
 
 // Fixed by design, not configuration: the gateway process holds no credentials for these.
 const NEVER = [
-  "Your memory corpus (no Qdrant or embedding keys in the gateway)",
-  "Private notes, decisions, to-dos and commitments",
-  "Calendar event titles, attendees or locations",
-  "Any LLM key: the gateway never runs a model",
-  "Anything said yes to on your behalf: every commitment waits for you",
+  ["Your memory", "no Qdrant or embedding keys in the gateway"],
+  ["Private notes", "decisions, to-dos, commitments"],
+  ["Calendar details", "titles, attendees, locations"],
+  ["A model", "the gateway holds no LLM key and runs none"],
+  ["A yes on your behalf", "every commitment waits for you"],
 ];
 
 export default function PublicView({ onChange }) {
@@ -30,36 +30,35 @@ export default function PublicView({ onChange }) {
   if (!data) return null;
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <SectionTitle title="What visiting agents can get" sub="The entire public surface. Nothing else exists to call." />
-          <ul className="space-y-2">
-            {data.tools.map((t) => (
-              <li key={t.name} className="flex items-start justify-between gap-3 text-sm">
-                <div>
-                  <div className="mono text-xs">{t.name}</div>
-                  <div className="text-neutral-600 dark:text-neutral-400">
-                    {TOOL_TEXT[t.name] || ""}
-                    {t.name === "check_availability" && !data.availability_connected && " (calendar not connected)"}
-                    {t.name === "get_owner_take" && data.takes.sections.length === 0 && " (no takes published)"}
-                  </div>
+    <div className="space-y-12">
+      <PageTitle title="What strangers' agents see."
+        sub={`This is the whole public surface of ${data.owner}'s agent. If it isn't on this page, a visiting agent can't get it.`} />
+
+      <div className="grid gap-10 lg:grid-cols-2">
+        <Section label="What they can call">
+          {data.tools.map((t) => (
+            <div key={t.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 border-b border-rule py-3">
+              <div className="min-w-0">
+                <div className="font-mono text-[13px] font-semibold">{t.name}</div>
+                <div className="text-[14px] text-mute">
+                  {TOOL_TEXT[t.name] || ""}
+                  {t.name === "check_availability" && !data.availability_connected && " (calendar not connected)"}
+                  {t.name === "get_owner_take" && data.takes.sections.length === 0 && " (none published yet)"}
                 </div>
-                <Badge tone={t.permission === "auto" ? "info" : "warn"} title={t.permission === "auto" ? "Answers without you" : "Waits for you"}>
-                  {t.permission === "auto" ? "answers now" : "waits for you"}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <Card>
-          <SectionTitle title="What never crosses" sub="Not hidden by a prompt. The gateway can't reach it." />
-          <ul className="space-y-2 text-sm">
-            {NEVER.map((n) => (
-              <li key={n} className="flex gap-2"><span aria-hidden className="text-emerald-600">✓</span>{n}</li>
-            ))}
-          </ul>
-        </Card>
+              </div>
+              <Badge tone={t.permission === "auto" ? "good" : "warn"}>{t.permission === "auto" ? "Answers now" : "Waits for you"}</Badge>
+            </div>
+          ))}
+        </Section>
+        <Section label="What it can't reach">
+          {NEVER.map(([what, why]) => (
+            <div key={what} className="flex items-baseline gap-3 border-b border-rule py-3">
+              <span aria-hidden className="font-mono font-semibold text-accent">✕</span>
+              <div><span className="font-semibold">{what}</span> <span className="text-mute">· {why}</span></div>
+            </div>
+          ))}
+          <p className="pt-3 text-[13px] text-mute">Not hidden by a prompt. The gateway has no credentials for any of it.</p>
+        </Section>
       </div>
 
       <AskAsStranger owner={data.owner} />
@@ -84,32 +83,33 @@ function AskAsStranger({ owner }) {
     api.preview(q).then((r) => { setRes(r); setError(null); }).catch(setError);
   };
   return (
-    <Card>
-      <SectionTitle title="Ask as a stranger" sub={`Type what another agent might ask. You'll see exactly what it would get back about ${owner}. Not logged as visitor traffic.`} />
-      <form onSubmit={run} className="flex gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="What is he working on right now?"
-          className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950" />
+    <Section label="Ask as a stranger" aside="Not logged as visitor traffic">
+      <form onSubmit={run} className="mt-5 flex max-w-2xl items-center gap-2 rounded-full border-2 border-ink py-1.5 pl-5 pr-1.5">
+        <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Question a visiting agent might ask"
+          placeholder={`What would an agent ask about ${owner}?`}
+          className="min-h-10 min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-mute" />
         <Button variant="primary" type="submit">Preview</Button>
       </form>
       <ErrorNote error={error} />
       {res && (
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          <Answer label="ask_about_owner returns" items={res.ask_about_owner} empty="Nothing (no profile published)" />
-          <Answer label="get_owner_take returns" items={res.get_owner_take} empty="No approved take matches, so nothing. The agent is told to leave a message." />
+        <div className="mt-6 grid gap-8 md:grid-cols-2">
+          <Answer label="ask_about_owner returns" items={res.ask_about_owner} empty="Nothing: no profile published." />
+          <Answer label="get_owner_take returns" items={res.get_owner_take}
+            empty="Nothing. No approved take matches, so the agent is told so and the question is logged for you." />
         </div>
       )}
-    </Card>
+    </Section>
   );
 }
 
 function Answer({ label, items, empty }) {
   return (
     <div>
-      <div className="mb-1 text-xs font-medium text-neutral-500">{label}</div>
-      {items.length === 0 ? <p className="text-sm text-neutral-500">{empty}</p> : items.map((s) => (
-        <div key={s.title} className="mb-2 rounded-lg bg-neutral-50 p-3 text-sm dark:bg-neutral-950">
-          <div className="font-medium">{s.title}</div>
-          <p className="mt-1 whitespace-pre-wrap text-neutral-700 dark:text-neutral-300">{unwrap(s.text)}</p>
+      <div className="mb-2 font-mono text-[12px] text-mute">{label}</div>
+      {items.length === 0 ? <p className="text-[15px] text-mute">{empty}</p> : items.map((s) => (
+        <div key={s.title} className="mb-4 border-l-[3px] border-accent pl-4">
+          <div className="font-semibold">{s.title}</div>
+          <p className="mt-1 whitespace-pre-wrap text-[15px] text-body">{unwrap(s.text)}</p>
         </div>
       ))}
     </div>
@@ -129,29 +129,28 @@ function DocEditor({ name, title, sub, doc, onSaved }) {
     catch (e) { setError(e); }
     finally { setBusy(false); }
   };
-  const source = doc.source === "env" ? "from the deploy's env var" : doc.source === "none" ? "not set" : `saved here (${doc.source.replace("dashboard ", "")})`;
+  const source = doc.source === "env" ? "from the deploy's env var" : doc.source === "none" ? "not set" : `saved here, ${doc.source.replace("dashboard ", "")}`;
 
   return (
-    <Card>
-      <SectionTitle title={title} sub={sub}
-        right={<Segmented value={mode} onChange={setMode} options={[{ value: "view", label: "As agents see it" }, { value: "edit", label: "Edit" }]} />} />
-      <p className="mb-3 text-xs text-neutral-500">Live version: {source}. Every save is kept; nothing is overwritten.</p>
+    <Section label={title}
+      aside={<Segmented value={mode} onChange={setMode} options={[{ value: "view", label: "As agents see it" }, { value: "edit", label: "Edit" }]} />}>
+      <p className="py-3 text-[14px] text-mute">{sub} Live version: {source}. Every save is kept.</p>
       {mode === "view" ? (
-        doc.sections.length === 0 ? <Empty>Nothing published.</Empty> : (
-          <div className="grid gap-2 md:grid-cols-2">
+        doc.sections.length === 0 ? <Empty>Nothing published yet.</Empty> : (
+          <div>
             {doc.sections.map((s) => (
-              <div key={s.title} className="rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-800">
-                <div className="font-medium">{s.title}</div>
-                <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-neutral-600 dark:text-neutral-400">{unwrap(s.text)}</p>
+              <div key={s.title} className="grid gap-x-6 gap-y-1 border-t border-rule py-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+                <h4 className="font-display text-[18px] font-extrabold leading-snug tracking-[-0.01em]">{s.title}</h4>
+                <p className="max-w-[44em] whitespace-pre-wrap text-[15px] text-body">{unwrap(s.text)}</p>
               </div>
             ))}
           </div>
         )
       ) : (
-        <div className="space-y-2">
-          <textarea value={md} onChange={(e) => setMd(e.target.value)} rows={16} spellCheck
-            className="mono w-full rounded-lg border border-neutral-300 bg-white p-3 text-[13px] leading-relaxed outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950" />
-          <p className="text-xs text-neutral-500">{"<!-- comments -->"} stay private. Saving goes live immediately for every visiting agent.</p>
+        <div className="space-y-3">
+          <textarea value={md} onChange={(e) => setMd(e.target.value)} rows={18} spellCheck aria-label={`${title} markdown`}
+            className={`${inputCls} font-mono text-[13px] leading-relaxed`} />
+          <p className="text-[13px] text-mute">{"<!-- comments -->"} stay private. Publishing goes live for every visiting agent right away.</p>
           <ErrorNote error={error} />
           <div className="flex gap-2">
             <Button variant="primary" disabled={!dirty || busy} onClick={save}>Publish</Button>
@@ -160,13 +159,13 @@ function DocEditor({ name, title, sub, doc, onSaved }) {
         </div>
       )}
       {doc.history.length > 0 && (
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer text-neutral-500">Version history ({doc.history.length})</summary>
-          <ul className="mt-2 space-y-1 text-xs text-neutral-500">
-            {doc.history.map((h) => <li key={h.id}>v{h.id} · {timeAgo(h.saved_at)} · {h.chars.toLocaleString()} chars · by {h.saved_by}</li>)}
+        <details className="mt-2 border-t border-rule pt-3 text-[14px]">
+          <summary className="cursor-pointer font-semibold text-mute hover:text-ink">Version history · {doc.history.length}</summary>
+          <ul className="mt-2 space-y-1 font-mono text-[12px] text-mute">
+            {doc.history.map((h) => <li key={h.id}>v{h.id} · {timeAgo(h.saved_at)} · {h.chars.toLocaleString()} chars · {h.saved_by}</li>)}
           </ul>
         </details>
       )}
-    </Card>
+    </Section>
   );
 }

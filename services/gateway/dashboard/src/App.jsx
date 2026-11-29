@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
+import logo from "./assets/jn.png";
 import Inbox from "./views/Inbox.jsx";
 import Activity from "./views/Activity.jsx";
 import PublicView from "./views/PublicView.jsx";
 import Access from "./views/Access.jsx";
+import { timeAgo } from "./ui.jsx";
 
 const TABS = [
   { key: "inbox", label: "Inbox", icon: "M4 13h4l2 3h4l2-3h4M4 13l2-8h12l2 8v6H4z" },
   { key: "activity", label: "Activity", icon: "M3 12h4l3-8 4 16 3-8h4" },
-  { key: "public", label: "Public view", icon: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 100-6 3 3 0 000 6z" },
-  { key: "access", label: "Access log", icon: "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" },
+  { key: "public", label: "Public view", short: "Public", icon: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 100-6 3 3 0 000 6z" },
+  { key: "access", label: "Access log", short: "Access", icon: "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" },
 ];
 
 function readTab() {
@@ -20,66 +22,73 @@ function readTab() {
 export default function App() {
   const [tab, setTab] = useState(readTab);
   const [overview, setOverview] = useState(null);
+  const [checkedAt, setCheckedAt] = useState(null);
   const [error, setError] = useState(null);
+  const [, tick] = useState(0);
 
   const refresh = useCallback(() => {
-    api.overview().then((o) => { setOverview(o); setError(null); }).catch(setError);
+    api.overview()
+      .then((o) => { setOverview(o); setCheckedAt(new Date().toISOString()); setError(null); })
+      .catch(setError);
   }, []);
 
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 30000);
+    const c = setInterval(() => tick((n) => n + 1), 15000);
     const onHash = () => setTab(readTab());
     window.addEventListener("hashchange", onHash);
-    return () => { clearInterval(t); window.removeEventListener("hashchange", onHash); };
+    return () => { clearInterval(t); clearInterval(c); window.removeEventListener("hashchange", onHash); };
   }, [refresh]);
 
   const waiting = (overview?.pending || 0) + (overview?.take_drafts || 0);
-  const go = (k) => { window.location.hash = k; setTab(k); };
+  const go = (k) => { window.location.hash = k; setTab(k); window.scrollTo({ top: 0 }); };
 
   return (
-    <div className="mx-auto min-h-screen max-w-5xl px-4 pb-24 pt-4 md:pb-10">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">Cortex</h1>
-          <p className="text-xs text-neutral-500">
-            {overview ? `${overview.owner}'s gateway, owner view` : "Owner view"}
-          </p>
+    <div className="min-h-screen pb-24 md:pb-16">
+      <header className="sticky top-0 z-30 border-b border-rule bg-paper/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <img src={logo} alt="JN" className="logo h-7 w-auto" />
+            <span className="h-5 w-px bg-rule" aria-hidden />
+            <span className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-mute">Owner</span>
+          </div>
+          <nav className="hidden items-center gap-7 md:flex">
+            {TABS.map((t) => (
+              <button key={t.key} onClick={() => go(t.key)} aria-current={tab === t.key ? "page" : undefined}
+                className={`relative py-2 text-[15px] font-semibold transition ${tab === t.key ? "text-ink" : "text-mute hover:text-ink"}`}>
+                {t.label}
+                {t.key === "inbox" && waiting > 0 && (
+                  <span className="ml-1.5 rounded-full bg-accent px-1.5 py-px font-mono text-[11px] text-white">{waiting}</span>
+                )}
+                {tab === t.key && <span className="absolute inset-x-0 -bottom-[13px] h-[2px] bg-accent" />}
+              </button>
+            ))}
+          </nav>
+          <Live overview={overview} checkedAt={checkedAt} error={error} />
         </div>
-        <nav className="hidden gap-1 md:flex">
-          {TABS.map((t) => (
-            <button key={t.key} onClick={() => go(t.key)}
-              className={`rounded-lg px-3 py-1.5 text-sm ${tab === t.key ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"}`}>
-              {t.label}
-              {t.key === "inbox" && waiting > 0 && <span className="ml-1.5 tabular-nums opacity-70">{waiting}</span>}
-            </button>
-          ))}
-        </nav>
       </header>
 
-      {error && !overview && (
-        <div className="rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-300">
-          Could not reach the gateway: {error.message}
-        </div>
-      )}
-
-      {overview && <IntegrityStrip o={overview} />}
-
-      <main className="mt-4">
-        {tab === "inbox" && <Inbox onChange={refresh} />}
-        {tab === "activity" && <Activity daily={overview?.daily} />}
+      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
+        {error && !overview && (
+          <div className="mb-6 rounded-xl bg-no-bg px-4 py-3 text-[14px] text-no">Could not reach the gateway: {error.message}</div>
+        )}
+        {tab === "inbox" && <Inbox overview={overview} onChange={refresh} />}
+        {tab === "activity" && <Activity overview={overview} />}
         {tab === "public" && <PublicView onChange={refresh} />}
         {tab === "access" && <Access />}
+        {overview && <Integrity o={overview} />}
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-neutral-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-neutral-800 dark:bg-neutral-950/95">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {TABS.map((t) => (
-          <button key={t.key} onClick={() => go(t.key)}
-            className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${tab === t.key ? "text-neutral-900 dark:text-white" : "text-neutral-500"}`}>
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={t.icon} /></svg>
-            {t.label}
+          <button key={t.key} onClick={() => go(t.key)} aria-current={tab === t.key ? "page" : undefined}
+            className={`relative flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold ${tab === t.key ? "text-ink" : "text-mute"}`}>
+            {tab === t.key && <span className="absolute inset-x-6 top-0 h-[2px] bg-accent" />}
+            <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"><path d={t.icon} /></svg>
+            {t.short || t.label}
             {t.key === "inbox" && waiting > 0 && (
-              <span className="absolute right-[22%] top-1 rounded-full bg-neutral-900 px-1.5 text-[10px] text-white dark:bg-white dark:text-neutral-900">{waiting}</span>
+              <span className="absolute right-[24%] top-1.5 rounded-full bg-accent px-1.5 font-mono text-[10px] leading-4 text-white">{waiting}</span>
             )}
           </button>
         ))}
@@ -88,54 +97,62 @@ export default function App() {
   );
 }
 
-// The trust summary: every claim here is computed from the logs on each load.
-function IntegrityStrip({ o }) {
-  const a = o.audit_chain;
-  const items = [
-    {
-      ok: a.intact,
-      label: a.intact ? "Audit log untampered" : "Audit log chain broken",
-      detail: a.intact
-        ? `${a.checked} chained entries verified${a.legacy_rows ? `, ${a.legacy_rows} older unchained` : ""}`
-        : `First bad entry #${a.broken_at}`,
-    },
-    {
-      ok: o.outbound_chain_intact,
-      label: o.outbound_chain_intact ? "Outbound log untampered" : "Outbound log chain broken",
-      detail: o.outbound_enabled ? "Every call your agent made, hash-chained" : "Outbound is off",
-    },
-    {
-      ok: o.signed ? true : null,
-      label: o.signed ? "Agent card signed" : "Agent card unsigned",
-      detail: o.signed ? "Visitors can verify it's really you" : "Set GATEWAY_SIGNING_KEY to sign",
-    },
-    {
-      ok: o.pending + (o.take_drafts || 0) === 0 ? true : o.untriaged === 0 ? null : false,
-      label: o.pending + (o.take_drafts || 0) === 0 ? "Inbox clear" : `${o.pending + (o.take_drafts || 0)} waiting on you`,
-      detail: [
-        o.triage_enabled ? `${o.untriaged} not yet triaged` : "Triage agent not set up",
-        o.take_drafts ? `${o.take_drafts} take${o.take_drafts === 1 ? "" : "s"} to review` : null,
-      ].filter(Boolean).join(" · "),
-    },
-  ];
+// One quiet line: is everything verifiably intact, and when was it checked.
+function Live({ overview, checkedAt, error }) {
+  if (!overview) return <span className="font-mono text-[12px] text-mute">connecting…</span>;
+  const ok = overview.audit_chain.intact && overview.outbound_chain_intact && !error;
   return (
-    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      {items.map((i) => <CheckTile key={i.label} {...i} />)}
-    </div>
+    <a href="#integrity" className="flex items-center gap-2 font-mono text-[12px] text-mute hover:text-ink">
+      <span className={`h-2 w-2 rounded-full ${ok ? "bg-ok" : "bg-no"}`} aria-hidden />
+      <span className="hidden sm:inline">{ok ? "Logs verified" : "Check failed"}</span>
+      <span className="sm:hidden">{ok ? "OK" : "!"}</span>
+      <span className="hidden lg:inline">· {timeAgo(checkedAt)}</span>
+    </a>
   );
 }
 
-function CheckTile({ ok, label, detail }) {
-  const tone = ok === null ? "border-neutral-200 dark:border-neutral-800" : ok ? "border-emerald-200 dark:border-emerald-900" : "border-amber-300 dark:border-amber-800";
-  const icon = ok === null ? "•" : ok ? "✓" : "!";
-  const iconTone = ok === null ? "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300" : ok ? "bg-emerald-600 text-white" : "bg-amber-500 text-white";
+// The proof behind the green dot, at the foot of every screen.
+function Integrity({ o }) {
+  const a = o.audit_chain;
+  const rows = [
+    {
+      ok: a.intact,
+      what: "Audit log",
+      say: a.intact ? `untampered, ${a.checked} entries re-hashed` : `chain broken at entry #${a.broken_at}`,
+      note: a.legacy_rows ? `${a.legacy_rows} older entries predate chaining` : null,
+    },
+    {
+      ok: o.outbound_chain_intact,
+      what: "Outbound log",
+      say: o.outbound_chain_intact ? "untampered" : "chain broken",
+      note: o.outbound_enabled ? null : "outbound is off",
+    },
+    {
+      ok: o.signed ? true : null,
+      what: "Agent card",
+      say: o.signed ? "signed, visitors can verify it's you" : "unsigned",
+      note: o.signed ? null : "set GATEWAY_SIGNING_KEY",
+    },
+    {
+      ok: o.triage_enabled ? true : null,
+      what: "Triage agent",
+      say: o.triage_enabled ? `connected, ${o.untriaged} waiting to be read` : "not set up",
+    },
+  ];
   return (
-    <div className={`flex items-start gap-2 rounded-xl border bg-white p-2.5 sm:p-3 dark:bg-neutral-900 ${tone}`}>
-      <span aria-hidden className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs font-bold ${iconTone}`}>{icon}</span>
-      <div className="min-w-0">
-        <div className="text-[13px] font-medium leading-tight sm:text-sm">{label}</div>
-        <div className="mt-0.5 hidden break-words text-xs text-neutral-500 sm:block">{detail}</div>
-      </div>
-    </div>
+    <section id="integrity" className="mt-16 scroll-mt-20 border-t-[3px] border-ink pt-4">
+      <h2 className="mb-3 text-[15px] font-semibold text-mute">Checked on every load</h2>
+      <ul className="grid gap-x-8 gap-y-2 text-[14px] sm:grid-cols-2">
+        {rows.map((r) => (
+          <li key={r.what} className="flex items-baseline gap-2.5">
+            <span aria-hidden className={`font-mono font-semibold ${r.ok === null ? "text-mute" : r.ok ? "text-ok" : "text-no"}`}>
+              {r.ok === null ? "–" : r.ok ? "✓" : "✕"}
+            </span>
+            <span><span className="font-semibold">{r.what}</span> <span className="text-body">{r.say}</span>
+              {r.note && <span className="text-mute"> · {r.note}</span>}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
