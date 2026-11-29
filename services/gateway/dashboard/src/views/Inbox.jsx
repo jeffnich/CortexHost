@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Badge, Button, Card, Empty, ErrorNote, Segmented, timeAgo } from "../ui.jsx";
+import TakeDrafts from "./TakeDrafts.jsx";
 
 const VERDICT = {
   escalate: { tone: "bad", label: "Escalate" },
@@ -38,6 +39,7 @@ export default function Inbox({ onChange }) {
           options={STATUSES.map((s) => ({ value: s, label: s ? s[0].toUpperCase() + s.slice(1) : "All" }))} />
         <p className="text-xs text-neutral-500">Nothing is sent or booked until you decide here.</p>
       </div>
+      {status === "pending" && <TakeDrafts onChange={onChange} />}
       <ErrorNote error={error} />
       {sorted && sorted.length === 0 && <Empty>No {status || ""} requests.</Empty>}
       {sorted?.map((r) => (

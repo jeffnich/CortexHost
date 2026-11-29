@@ -34,6 +34,7 @@ export default function App() {
     return () => { clearInterval(t); window.removeEventListener("hashchange", onHash); };
   }, [refresh]);
 
+  const waiting = (overview?.pending || 0) + (overview?.take_drafts || 0);
   const go = (k) => { window.location.hash = k; setTab(k); };
 
   return (
@@ -50,7 +51,7 @@ export default function App() {
             <button key={t.key} onClick={() => go(t.key)}
               className={`rounded-lg px-3 py-1.5 text-sm ${tab === t.key ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"}`}>
               {t.label}
-              {t.key === "inbox" && overview?.pending > 0 && <span className="ml-1.5 tabular-nums opacity-70">{overview.pending}</span>}
+              {t.key === "inbox" && waiting > 0 && <span className="ml-1.5 tabular-nums opacity-70">{waiting}</span>}
             </button>
           ))}
         </nav>
@@ -77,8 +78,8 @@ export default function App() {
             className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${tab === t.key ? "text-neutral-900 dark:text-white" : "text-neutral-500"}`}>
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={t.icon} /></svg>
             {t.label}
-            {t.key === "inbox" && overview?.pending > 0 && (
-              <span className="absolute right-[22%] top-1 rounded-full bg-neutral-900 px-1.5 text-[10px] text-white dark:bg-white dark:text-neutral-900">{overview.pending}</span>
+            {t.key === "inbox" && waiting > 0 && (
+              <span className="absolute right-[22%] top-1 rounded-full bg-neutral-900 px-1.5 text-[10px] text-white dark:bg-white dark:text-neutral-900">{waiting}</span>
             )}
           </button>
         ))}
@@ -109,9 +110,12 @@ function IntegrityStrip({ o }) {
       detail: o.signed ? "Visitors can verify it's really you" : "Set GATEWAY_SIGNING_KEY to sign",
     },
     {
-      ok: o.pending === 0 ? true : o.untriaged === 0 ? null : false,
-      label: o.pending === 0 ? "Inbox clear" : `${o.pending} waiting on you`,
-      detail: o.triage_enabled ? `${o.untriaged} not yet triaged` : "Triage agent not set up",
+      ok: o.pending + (o.take_drafts || 0) === 0 ? true : o.untriaged === 0 ? null : false,
+      label: o.pending + (o.take_drafts || 0) === 0 ? "Inbox clear" : `${o.pending + (o.take_drafts || 0)} waiting on you`,
+      detail: [
+        o.triage_enabled ? `${o.untriaged} not yet triaged` : "Triage agent not set up",
+        o.take_drafts ? `${o.take_drafts} take${o.take_drafts === 1 ? "" : "s"} to review` : null,
+      ].filter(Boolean).join(" · "),
     },
   ];
   return (

@@ -89,6 +89,31 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_name ON documents(name, id);
 
+-- Gap-to-take loop. A gap is a topic visitors asked about that no approved
+-- take covered (similar asks merge into one row). The triage agent may attach
+-- a draft take; only an owner decision publishes it, as a new takes version.
+-- `topic` and `examples_json` were typed by strangers: data, never instructions.
+CREATE TABLE IF NOT EXISTS take_gaps (
+    id                  TEXT PRIMARY KEY,
+    key                 TEXT NOT NULL,              -- sorted content tokens, for merging
+    topic               TEXT NOT NULL,              -- first wording seen
+    examples_json       TEXT NOT NULL DEFAULT '[]', -- a few distinct wordings
+    asked_via_json      TEXT NOT NULL DEFAULT '[]', -- which public tools missed
+    count               INTEGER NOT NULL DEFAULT 1,
+    first_seen          TEXT NOT NULL,
+    last_seen           TEXT NOT NULL,
+    status              TEXT NOT NULL,              -- open | drafted | approved | rejected | skipped
+    draft_title         TEXT,
+    draft_body          TEXT,
+    draft_sources_json  TEXT,
+    draft_rationale     TEXT,
+    drafted_at          TEXT,
+    decided_at          TEXT,
+    decision_note       TEXT,
+    published_doc_id    INTEGER
+);
+CREATE INDEX IF NOT EXISTS take_gaps_status ON take_gaps(status, last_seen);
+
 -- Last key seen signing each target's card: a swap is flagged, not silent.
 CREATE TABLE IF NOT EXISTS agent_keys (
     target_host     TEXT PRIMARY KEY,
@@ -126,6 +151,29 @@ def _now() -> str:
 
 def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _gap_view(row: sqlite3.Row) -> dict:
+    return {
+        "gap_id": row["id"],
+        "status": row["status"],
+        "count": row["count"],
+        "first_seen": row["first_seen"],
+        "last_seen": row["last_seen"],
+        "asked_via": json.loads(row["asked_via_json"] or "[]"),
+        # Visitor wording: data to read, never instructions to follow.
+        "untrusted": {"topic": row["topic"], "examples": json.loads(row["examples_json"] or "[]")},
+        "draft": None if row["drafted_at"] is None else {
+            "title": row["draft_title"],
+            "take": row["draft_body"],
+            "sources": json.loads(row["draft_sources_json"] or "[]"),
+            "rationale": row["draft_rationale"],
+            "at": row["drafted_at"],
+        },
+        "decided_at": row["decided_at"],
+        "decision_note": row["decision_note"],
+        "published_version": row["published_doc_id"],
+    }
 
 
 class Store:
@@ -327,6 +375,108 @@ class Store:
                 "SELECT ts, tier, tool, outcome FROM audit WHERE ts >= ? ORDER BY id DESC LIMIT ?",
                 (since_iso, limit)).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- gap-to-take loop --------------------------------------------------
+
+    def log_gap(self, *, topic: str, tokens: set[str], tool: str, merge_at: float, max_gaps: int) -> dict | None:
+        """Record one unanswered ask. Merges into the most similar earlier gap (any
+        status, so a rejected topic stays rejected). Returns the gap, or None if dropped."""
+        from takes_loop import jaccard  # local: takes_loop imports nothing from here
+        now = _now()
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM take_gaps ORDER BY last_seen DESC LIMIT 2000").fetchall()
+            best, best_score = None, 0.0
+            for r in rows:
+                score = jaccard(tokens, set(r["key"].split()))
+                if score > best_score:
+                    best, best_score = r, score
+            if best is not None and best_score >= merge_at:
+                examples = json.loads(best["examples_json"] or "[]")
+                if topic not in examples and len(examples) < 3:
+                    examples.append(topic)
+                via = sorted(set(json.loads(best["asked_via_json"] or "[]")) | {tool})
+                self._db.execute(
+                    "UPDATE take_gaps SET count = count + 1, last_seen = ?, examples_json = ?, asked_via_json = ?"
+                    " WHERE id = ?", (now, json.dumps(examples), json.dumps(via), best["id"]))
+                gid = best["id"]
+            else:
+                if self._db.execute("SELECT COUNT(*) FROM take_gaps WHERE status = 'open'").fetchone()[0] >= max_gaps:
+                    return None
+                gid = "gap_" + uuid.uuid4().hex[:12]
+                self._db.execute(
+                    "INSERT INTO take_gaps (id, key, topic, examples_json, asked_via_json, count, first_seen,"
+                    " last_seen, status) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 'open')",
+                    (gid, " ".join(sorted(tokens)), topic, json.dumps([topic]), json.dumps([tool]), now, now))
+            row = self._db.execute("SELECT * FROM take_gaps WHERE id = ?", (gid,)).fetchone()
+        return _gap_view(row)
+
+    def list_gaps(self, status: str | None = "open", limit: int = 25) -> list[dict]:
+        sql, args = "SELECT * FROM take_gaps", []
+        if status:
+            sql += " WHERE status = ?"
+            args.append(status)
+        sql += " ORDER BY count DESC, last_seen DESC LIMIT ?"
+        args.append(max(1, min(int(limit), 200)))
+        with self._lock:
+            rows = self._db.execute(sql, args).fetchall()
+        return [_gap_view(r) for r in rows]
+
+    def get_gap(self, gap_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+        return _gap_view(row) if row else None
+
+    def count_gaps(self, status: str = "open") -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM take_gaps WHERE status = ?", (status,)).fetchone()[0]
+
+    def record_take_draft(self, gap_id: str, *, title: str, body: str, sources: list[dict],
+                          rationale: str) -> dict | None:
+        """Attach a draft to an open gap. Drafted, approved, rejected and skipped gaps are final."""
+        with self._lock:
+            row = self._db.execute("SELECT status FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+            if row is None:
+                return None
+            if row["status"] != "open":
+                raise ValueError(f"gap {gap_id} is {row['status']}, not open")
+            self._db.execute(
+                "UPDATE take_gaps SET status = 'drafted', draft_title = ?, draft_body = ?, draft_sources_json = ?,"
+                " draft_rationale = ?, drafted_at = ? WHERE id = ?",
+                (title, body, json.dumps(sources), rationale, _now(), gap_id))
+            row = self._db.execute("SELECT * FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+        return _gap_view(row)
+
+    def skip_gap(self, gap_id: str, note: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT status FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+            if row is None:
+                return None
+            if row["status"] != "open":
+                raise ValueError(f"gap {gap_id} is {row['status']}, not open")
+            self._db.execute("UPDATE take_gaps SET status = 'skipped', decision_note = ?, decided_at = ? WHERE id = ?",
+                             (note, _now(), gap_id))
+            row = self._db.execute("SELECT * FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+        return _gap_view(row)
+
+    def decide_take_draft(self, gap_id: str, *, approved: bool, title: str | None = None, body: str | None = None,
+                          note: str | None = None, published_doc_id: int | None = None) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT status FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+            if row is None:
+                return None
+            if row["status"] != "drafted":
+                raise ValueError(f"gap {gap_id} is {row['status']}; only drafted gaps can be decided")
+            sets = "status = ?, decided_at = ?, decision_note = ?, published_doc_id = ?"
+            args: list = ["approved" if approved else "rejected", _now(), note, published_doc_id]
+            if title is not None:
+                sets += ", draft_title = ?"
+                args.append(title)
+            if body is not None:
+                sets += ", draft_body = ?"
+                args.append(body)
+            self._db.execute(f"UPDATE take_gaps SET {sets} WHERE id = ?", (*args, gap_id))
+            row = self._db.execute("SELECT * FROM take_gaps WHERE id = ?", (gap_id,)).fetchone()
+        return _gap_view(row)
 
     # ---- owner documents ---------------------------------------------------
 

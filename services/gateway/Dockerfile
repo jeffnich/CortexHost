@@ -11,7 +11,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py store.py guard.py public_profile.py availability.py notify.py identity.py outbound.py dashboard.py ./
+COPY server.py store.py guard.py public_profile.py availability.py notify.py identity.py outbound.py dashboard.py takes_loop.py ./
 COPY profile.example.md triage_agent.md outbound_policy.example.yaml ./
 COPY --from=dashboard /dash/dist ./dashboard/dist
 
