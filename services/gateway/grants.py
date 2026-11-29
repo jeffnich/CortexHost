@@ -219,7 +219,8 @@ def register_owner_tools(gw) -> None:
         Publish only text the owner has read and approved: grantees see it word for word."""
         s = clean_text(slug, 40, multiline=False).lower()
         t = clean_text(title, 120, multiline=False)
-        md = clean_text(markdown, SLICE_MAX_WORDS * 12)
+        # Author notes stay private: <!-- --> comments never reach a grantee, even in read_slice's full text.
+        md = re.sub(r"<!--.*?-->\n*", "", clean_text(markdown, SLICE_MAX_WORDS * 12), flags=re.S).strip()
         ids = [clean_text(i, 80, multiline=False) for i in (source_ids or [])[:200]]
 
         def run(_c):
