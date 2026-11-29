@@ -562,3 +562,14 @@ def test_wake_is_capped(tmp_path):
     for i in range(10):
         wake(kind="message", request_id=f"req_{i}")
     assert len(sent) == 3
+
+
+def test_dockerfile_copies_every_local_module_server_imports():
+    """A module left off the COPY line crash-loops the image while every test passes."""
+    import re
+    here = Path(__file__).resolve().parents[1]
+    copy = next(ln for ln in (here / "Dockerfile").read_text().splitlines() if ln.startswith("COPY server.py"))
+    src = (here / "server.py").read_text()
+    local = {p.stem for p in here.glob("*.py")}
+    imported = {m for m in local if re.search(rf"^(import {m}\b|from {m} import)", src, re.M)}
+    assert imported and not [m for m in imported if f"{m}.py" not in copy.split()]
