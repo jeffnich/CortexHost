@@ -16,6 +16,9 @@ export const api = {
   requests: (status) => request(`requests${status ? `?status=${status}` : ""}`),
   resolve: (id, decision, reply) =>
     request(`requests/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, reply }) }),
+  takes: (status = "drafted") => request(`takes?status=${status}`),
+  decideTake: (id, decision, edits = {}) =>
+    request(`takes/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, ...edits }) }),
   activity: (reads) => request(`activity?limit=400${reads ? "&reads=1" : ""}`),
   publicView: () => request("public"),
   saveDoc: (name, markdown) => request(`public/${name}`, { method: "PUT", body: JSON.stringify({ markdown }) }),

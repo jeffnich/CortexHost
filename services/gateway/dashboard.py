@@ -19,6 +19,11 @@ from starlette.staticfiles import StaticFiles
 
 from guard import clean_text
 from store import DOCUMENT_NAMES, REQUEST_STATUSES
+from takes_loop import GAP_STATUSES
+
+
+def st_count(gw, status: str) -> int:
+    return gw.store.count_gaps(status)
 
 DIST = Path(__file__).resolve().parent / "dashboard" / "dist"
 
@@ -38,7 +43,9 @@ SECURITY_HEADERS = {
 
 # Owner-tier tools that only read. Hidden from the activity feed by default so
 # the feed shows things that happened, not the owner looking at them.
-OWNER_READS = {"list_requests", "gateway_activity", "preview_public_profile", "outbound_activity"}
+OWNER_READS = {"list_requests", "gateway_activity", "preview_public_profile", "outbound_activity",
+               "list_take_drafts"}
+TRIAGE_WRITES = {"record_triage", "record_take_draft", "skip_take_gap"}
 
 LANES = ("inbound", "triage", "owner", "outbound")
 
@@ -70,9 +77,16 @@ def _summarize(tool: str, args: dict, detail: str | None) -> str:
         return f"triaged {a.get('request_id')}: {a.get('verdict')}"
     if tool == "resolve_request":
         return f"{a.get('decision')} {a.get('request_id')}" + (" with a reply" if a.get("reply") else "")
+    if tool == "record_take_draft":
+        return f"drafted a take for {a.get('gap_id')}"
+    if tool == "skip_take_gap":
+        return f"skipped {a.get('gap_id')} (nothing safe to draft)"
+    if tool == "resolve_take_draft":
+        verb = "published" if str(a.get("decision", "")).startswith("approve") else "rejected"
+        return f"{verb} take {a.get('gap_id')}" + (" with edits" if a.get("edited") else "")
     if tool == "save_document":
         return f"edited public {a.get('name')} (v{a.get('version')})"
-    if tool in ("list_untriaged", "list_pending"):
+    if tool in ("list_untriaged", "list_pending", "list_take_gaps"):
         return "read the queue"
     return detail or tool
 
@@ -84,7 +98,7 @@ def activity(gw, limit: int = 150, include_reads: bool = False) -> list[dict]:
             continue  # the outbound log has the full record of these
         if r["tier"] == "owner" and r["tool"] in OWNER_READS and not include_reads:
             continue
-        if r["tier"] == "triage" and r["tool"] != "record_triage" and not include_reads:
+        if r["tier"] == "triage" and r["tool"] not in TRIAGE_WRITES and not include_reads:
             continue
         lane = {"public": "inbound", "triage": "triage", "owner": "owner"}.get(r["tier"], r["tier"])
         events.append({
@@ -146,6 +160,8 @@ def routes(gw) -> list:
             "outbound_chain_intact": st.verify_outbound_chain(),
             "profile_source": gw.doc_source["profile"]["source"],
             "takes_source": gw.doc_source["takes"]["source"],
+            "take_drafts": st.count_gaps("drafted"),
+            "open_gaps": st.count_gaps("open"),
             "daily": daily_counts(gw),
         })
 
@@ -180,6 +196,33 @@ def routes(gw) -> list:
             limit = 150
         reads = req.query_params.get("reads") == "1"
         return _json({"events": activity(gw, limit, reads)})
+
+    async def list_takes(req: Request) -> Response:
+        status = (req.query_params.get("status") or "drafted").strip().lower()
+        if status not in GAP_STATUSES and status != "all":
+            return _err("unknown status")
+        return _json({"gaps": gw.store.list_gaps(None if status == "all" else status, 200),
+                      "drafted": st_count(gw, "drafted"), "open": st_count(gw, "open")})
+
+    async def decide_take(req: Request) -> Response:
+        gid = req.path_params["gid"]
+        try:
+            body = await req.json()
+        except Exception:
+            return _err("expected JSON")
+        decision = str(body.get("decision") or "").strip().lower()
+        title, take = body.get("title"), body.get("take")
+        args = {"gap_id": gid, "decision": decision, "edited": title is not None or take is not None}
+        try:
+            row = gw.decide_take(gid, decision, title=title if isinstance(title, str) else None,
+                                 take=take if isinstance(take, str) else None, by="dashboard")
+        except LookupError as exc:
+            return _err(str(exc), 404)
+        except ValueError as exc:
+            return _err(str(exc))
+        gw.store.audit(trace_id="tr_" + uuid.uuid4().hex[:12], tier="owner", tool="resolve_take_draft",
+                       client="dashboard", ip_hash=None, args=args, outcome="ok")
+        return _json({"ok": True, "gap": row})
 
     def _doc_view(name: str) -> dict:
         prof = getattr(gw, name)
@@ -236,6 +279,8 @@ def routes(gw) -> list:
         Route(f"{base}/api/requests", list_requests),
         Route(f"{base}/api/requests/{{rid}}", resolve, methods=["POST"]),
         Route(f"{base}/api/activity", get_activity),
+        Route(f"{base}/api/takes", list_takes),
+        Route(f"{base}/api/takes/{{gid}}", decide_take, methods=["POST"]),
         Route(f"{base}/api/public", public),
         Route(f"{base}/api/public/preview", preview, methods=["POST"]),
         Route(f"{base}/api/public/{{name}}", save_doc, methods=["PUT"]),

@@ -72,3 +72,11 @@ class Profile:
         scored.sort(reverse=True)
         picked = [s for _, _, s in scored[:k]] or (self.sections[:1] if fallback else [])
         return [{"title": s["title"], "text": s["text"]} for s in picked]
+
+    def coverage(self, question: str, exclude: set[str] = frozenset()) -> float:
+        """Share of the question's words found in its best-covering section (0 to 1).
+        Low coverage means the answer only grazed the question: the loop treats that as a gap."""
+        q = _tokens(question or "") - exclude
+        if not q or not self.sections:
+            return 0.0
+        return max(len(q & s["_tokens"]) for s in self.sections) / len(q)
