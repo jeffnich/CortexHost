@@ -1,0 +1,16 @@
+# portfolio
+
+Jeff's site at https://jeffnicholson.ai: one static page behind a small Caddy edge.
+
+- `/` serves `index.html`.
+- Every other path (`/mcp`, `/.well-known/agent-card.json`, the owner dashboard) is
+  passed to `cortex-gateway` over Railway's private network with the original Host
+  and X-Forwarded-For, so the gateway behaves exactly as it did when the domain
+  pointed at it directly.
+
+Railway: service `portfolio`, root directory `/services/portfolio`, watch pattern
+`/services/portfolio/**`, custom domain `jeffnicholson.ai`.
+
+`index.html` is generated from the design comp. Regenerate it from the comp rather
+than hand-editing. The "talk to my agent" box is a local preview until the gateway
+has a browser-facing endpoint; nothing typed there is sent.
