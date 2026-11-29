@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
-import logo from "./assets/jn.png";
 import Inbox from "./views/Inbox.jsx";
 import Activity from "./views/Activity.jsx";
 import PublicView from "./views/PublicView.jsx";
@@ -49,7 +48,10 @@ export default function App() {
       <header className="sticky top-0 z-30 border-b border-rule bg-paper/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <img src={logo} alt="JN" className="logo h-7 w-auto" />
+            <span className="flex items-center gap-2 text-ink" aria-label="Cortex">
+              <CortexMark className="h-7 w-7" />
+              <span className="font-display text-[21px] font-extrabold leading-none tracking-[-0.03em]">Cortex</span>
+            </span>
             <span className="h-5 w-px bg-rule" aria-hidden />
             <span className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-mute">Owner</span>
           </div>
@@ -154,5 +156,15 @@ function Integrity({ o }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+// Cortex product mark: an open ring (the memory) around a red core (you).
+function CortexMark({ className }) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden>
+      <path d="M26.2 9.5A12 12 0 1 0 26.2 22.5" fill="none" stroke="currentColor" strokeWidth="4.5" strokeLinecap="butt" />
+      <circle cx="16" cy="16" r="4.2" fill="var(--red)" />
+    </svg>
   );
 }

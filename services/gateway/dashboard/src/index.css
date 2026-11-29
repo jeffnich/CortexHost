@@ -81,8 +81,6 @@ body {
 ::selection { background: var(--red); color: #fff; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; border-radius: 4px; }
 
-.logo { filter: none; }
-@media (prefers-color-scheme: dark) { .logo { filter: invert(1); } }
 
 @keyframes rowin { from { opacity: 0; transform: translateY(4px); } }
 .rowin { animation: rowin .25s ease-out; }
