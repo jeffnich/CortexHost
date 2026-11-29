@@ -514,19 +514,35 @@ const D={
  'robot-lab':{img:'robot',shots:[['robotRender','The rover: lidar on top, a front camera, and three status lights.'],['robotSketch','The concept sketch it started from, in three views.']],kick:'Other projects · Embodied agent',st:['Vision','Per-person memory','Speech'],
   problem:['Most agents live in a chat box. I wanted to see what changes when one has a body, a camera and has to deal with real people in a room.'],
   how:[['See','A camera on a short mast recognises the faces it has met before.'],['Remember','Each person gets their own memory: what they said, what they asked for, what it promised.'],['Hand off','When it is out of its depth it says so and passes the conversation to a human.']],
+  nums:[['0.7','match score before it greets you by name'],['0.5–0.7','the range where it asks instead of guessing'],['1','memory and transcript per person'],['8','build stages, shipped one at a time']],
+  flow:{nodes:[['Camera','sees who’s there'],['Recognise','face match, on board'],['Remember','that person’s memory'],['Talk','listens and answers'],['Hand off','to a human']],group:[0,1,'ON THE ROBOT']},
+  decisions:[['Recognise faces on the robot','Send every frame to a cloud vision model','A small detector and matcher run fast and offline. The cloud model only describes the scene; it doesn’t decide who you are.'],['Ask when it isn’t sure','Always go with the closest match','Above 0.7 it uses your name. Between 0.5 and 0.7 it asks. Greeting the wrong person by name is worse than asking.'],['A far-field mic array, not a cheap USB mic','A desk microphone on a moving base','On something that moves and hums, a mic array with its own signal processor was the only thing that heard people properly.'],['Ship it in stages','Build the whole robot at once','Vision, then faces, then memory, then handoff. Each stage worked on its own before the next started, which kept it from stalling.']],
+  status:['Working today: camera vision, face recognition, a memory and transcript for each person, and handoff to a human.','Next: autonomy. Lidar and a camera for getting around on its own, and a bigger battery to do it with.'],
   learned:['Per-person memory changes the conversation more than any model upgrade. Being remembered is the feature.']},
  'condenser':{img:'cond',kick:'Other projects · Private by design',st:['Runs locally','Nightly','Feeds Cortex'],
   problem:['My AI sessions are full of useful decisions, and also full of code, names and work details that should never leave my laptop.'],
   how:[['Collect','Each night it gathers the day’s AI sessions on my machine.'],['Distil','It pulls out decisions, lessons and preferences as short memories.'],['Filter','Code, names and work specifics are dropped locally, before anything is sent to Cortex.']],
+  nums:[['1,630','memories it has written to Cortex'],['632','old sessions backfilled'],['1,202','memories distilled from them'],['0','raw transcripts uploaded']],
+  flow:{nodes:[['AI sessions','the day’s transcripts'],['Distil','decisions, lessons'],['Filter','drop if unsure'],['Outbox','I review big pushes'],['Cortex','short typed memories']],group:[0,3,'ON MY MACHINE']},
+  decisions:[['Distil on my machine','Upload transcripts and filter in the cloud','Raw transcripts never leave. Only the filtered memories do, and only when pushed.'],['Keep a short list, drop the rest','A blocklist of sensitive words','It keeps only my own decisions, lessons and preferences. Anything about the work itself is never extracted, and when in doubt it drops the item. A blocklist only catches what you thought of.'],['An outbox I can read first','Push straight to Cortex','Distilled memories land in a local outbox, and big pushes wait for a dry run I approve.'],['Merge near-duplicates before pushing','Let search sort out the repeats','It was writing the same idea five ways, and the paraphrases crowded out everything else in search.']],
+  status:['Running every weeknight on two machines, both feeding the same Cortex. It re-distils a session when the session grows.','Next: capture when a session ends instead of waiting for the night, so nothing depends on a backfill.'],
   learned:['Privacy has to happen at the edge. Filtering after upload is a promise; filtering before is a guarantee.']},
  'self-improving-agent':{img:'loop',kick:'Other projects · Agent harness',st:['Sandbox','Git rollback','Kill switch'],
   problem:['Letting an agent change its own code is the fastest way to learn what guardrails actually matter.'],
   how:[['Propose','The agent suggests one change to its own code per iteration.'],['Test','The change runs in a sandbox against a fixed benchmark. Worse results are rejected.'],['Keep or roll back','Accepted changes are committed; everything else is rolled back through git. Protected paths and a kill switch can’t be touched.']],
-  learned:['Its best win was mundane: swapping RLE for zlib took one benchmark from 1.57 to 23.10. Most proposals get rejected, and the log of why is the valuable part.']},
+  nums:[['1','file it is allowed to edit'],['1.57 → 23.10','benchmark score after its first accepted change'],['1','change per round'],['0','lines of the harness it can touch']],
+  flow:{nodes:[['Propose','one change to its file'],['Sandbox','run it in isolation'],['Benchmark','a fixed score'],['Keep or undo','commit, or git reset']],group:[1,3,'HARNESS · OUT OF ITS REACH']},
+  decisions:[['A harness it can’t edit','Let it change anything in the repo','The runner, git logic, limits, kill switch and logs live outside its reach. Guardrails the agent can edit aren’t guardrails.'],['A fixed benchmark decides','Let the agent judge its own change','An agent grading its own work passes itself. The score comes from outside.'],['Git is the undo button','Snapshots or a custom state store','Every accepted change is a commit and every rejected one is reset. It’s all reviewable with tools I already trust.'],['Prove the loop with a stand-in first','Start with a live model','A scripted proposer showed the harness keeps, rejects and rolls back correctly before a real model got the keys.']],
+  status:['The harness is built and proven end to end with a stand-in proposer, then reset to its starting seed.','Next: give it a live model, leave it running unattended, and see how much autonomy I actually trust.'],
+  learned:['The winning change was mundane. In the first test run it swapped RLE for zlib and the benchmark went from 1.57 to 23.10.','Good guardrails are boring: one file it can edit, everything else it can’t, and a score it doesn’t control.']},
  'driftlab':{img:'drift',kick:'Other projects · Evaluation',st:['Multi-agent','Simulation','Measurement'],
   problem:['When agents share information, one bad claim can spread. Nobody measures how far.'],
   how:[['Plant','One false claim is given to a single agent in a simulated town.'],['Run','The town lives for days: agents talk, trade notes and make decisions.'],['Measure','Who picked up the claim, how far it travelled, and which decisions it touched.']],
-  learned:['A single planted claim reached 3 of 12 agents. Contamination spreads through trust, not volume.']}
+  nums:[['1','false claim planted per run'],['2','levels: saw it, or acted on it'],['3','labels for every statement: grounded, from a note, or made up'],['N','separate worlds per test, not one run']],
+  flow:{nodes:[['Plant','one specific falsehood'],['Run','agents talk, write notes'],['Trace','who heard it from whom'],['Audit','true, noted, invented'],['Report','compare designs']],group:[1,3,'SIMULATED TOWN']},
+  decisions:[['Make the ground truth','Hunt for contamination in real logs','In a simulation I know exactly what’s false, so how far it spread is a number, not a guess.'],['Plant specific lies','Plant vague claims','Invented names, events and numbers are checkable. Vague claims look like personality and inflate the count of who “caught” them.'],['Two measures, not one','A single “contaminated” score','Having a claim in view and acting on it are different failures with different fixes.'],['Many worlds, compare designs','One run and a headline rate','One run is an anecdote. Run the same setup many times and report the difference between memory designs.']],
+  status:['A separate test harness, split off from the village simulation, with tools to plant a claim, trace it and report on it. A nightly fact-checker labels what every agent says.','Next: run many worlds per condition and compare memory designs on identical setups.'],
+  learned:['The failure worth naming is laundering. An agent reads an unverified note, rewrites it in its own words, and from then on the others trust it because it came from a trusted source.']}
 };
 const all=[...cases.map(c=>({n:c.n,y:c.y,h:c.h,p:c.p})),...more.map(m=>({n:m.n,y:m.t,h:m.p,p:''}))];
 const det=document.getElementById('detail'),home=document.getElementById('home');
@@ -541,6 +557,14 @@ function arch(sl){
 <rect x="512" y="24" width="306" height="128" fill="none" stroke="#0b0b0b" stroke-dasharray="4 4"/><text x="522" y="16" font-family="Inter" font-weight="700" font-size="12" letter-spacing=".08em" fill="#0b0b0b">PUBLIC · WHAT AGENTS REACH</text>
 ${ar(120,99,178,99,'condense',150,90)}${ar(290,99,348,99,'search',320,90)}${ar(460,99,538,99,'drafts',499,90)}${ar(703,92,652,92,'ask',678,84)}${ar(652,108,703,108,'signed',678,124)}${ar(595,194,595,130,'approve',630,166)}
 ${N.map(box).join('')}</svg>`;
+}
+function flowSvg(f){
+ const n=f.nodes.length,W=130,G=(820-20-n*W)/(n-1),y=58,X=i=>10+i*(W+G);
+ const [a,b,lab]=f.group||[];
+ const grp=f.group?`<rect x="${X(a)-8}" y="${y-28}" width="${X(b)+W-X(a)+16}" height="${58+44}" fill="none" stroke="#0b0b0b" stroke-dasharray="4 4"/><text x="${X(a)}" y="${y-36}" font-family="Inter" font-weight="700" font-size="12" letter-spacing=".08em" fill="#0b0b0b">${lab}</text>`:'';
+ const box=([t,sub],i)=>`<rect x="${X(i)}" y="${y}" width="${W}" height="58" fill="#fff" stroke="${i===n-1?'#e4002b':'#0b0b0b'}" stroke-width="${i===n-1?2.5:1.5}"/><text x="${X(i)+W/2}" y="${y+25}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="14" fill="#0b0b0b">${t}</text><text x="${X(i)+W/2}" y="${y+43}" text-anchor="middle" font-family="Inter" font-size="11" fill="#5c5c5c">${sub}</text>`;
+ const arr=i=>`<line x1="${X(i)+W+2}" y1="${y+29}" x2="${X(i+1)-3}" y2="${y+29}" stroke="#0b0b0b" stroke-width="1.5" marker-end="url(#ah2)"/>`;
+ return `<svg viewBox="0 0 820 150" role="img" aria-label="${f.nodes.map(x=>x[0]).join(', then ')}"><defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0b0b0b"/></marker></defs>${grp}${f.nodes.slice(0,-1).map((_,i)=>arr(i)).join('')}${f.nodes.map(box).join('')}</svg>`;
 }
 function renderDetail(sl){
  const i=all.findIndex(x=>slug(x.n)===sl);if(i<0)return false;
@@ -583,8 +607,9 @@ ${d.how.map(([a,b])=>`  { <span class="k">"step"</span>: <span class="s">"${esc(
     <span class="k">"detail"</span>: <span class="s">"${esc(b)}"</span> }`).join(',\n')}
 ]</span>`)}</div></div>
 
-${d.decisions?`<div class="sec"><div class="h"><div class="in"><div class="blk" data-k="d-arch"><h2>How the pieces fit</h2><figure class="arch">${arch(sl)}<figcaption>${sl==='cortex-kit'?'The Kit ships everything outlined in red.':sl==='cortex'?'Cortex is the red box. Nothing on the right can reach it.':'The Gateway is the red box. It holds drafts and approved text, never the memory itself.'}</figcaption></figure></div></div></div>
-<div class="a">${ag(`<span class="lk" data-k="d-arch"><span class="k">"architecture"</span>: {
+${d.decisions?`<div class="sec"><div class="h"><div class="in"><div class="blk" data-k="d-arch"><h2>How the pieces fit</h2><figure class="arch">${d.flow?flowSvg(d.flow):arch(sl)}<figcaption>${d.flow?'Left to right, in order. The dashed box marks the boundary.':sl==='cortex-kit'?'The Kit ships everything outlined in red.':sl==='cortex'?'Cortex is the red box. Nothing on the right can reach it.':'The Gateway is the red box. It holds drafts and approved text, never the memory itself.'}</figcaption></figure></div></div></div>
+<div class="a">${ag(d.flow?`<span class="lk" data-k="d-arch"><span class="k">"pipeline"</span>: [${d.flow.nodes.map(x=>`<span class="s">"${esc(x[0].toLowerCase())}"</span>`).join(' → ')}]${d.flow.group?`,
+<span class="k">"boundary"</span>: <span class="s">"${esc(d.flow.group[2].toLowerCase())}"</span>`:''}</span>`:`<span class="lk" data-k="d-arch"><span class="k">"architecture"</span>: {
   <span class="k">"private"</span>: [<span class="s">"sources"</span>, <span class="s">"cortex"</span>, <span class="s">"triage_agent"</span>],
   <span class="k">"public"</span>:  [<span class="s">"gateway"</span>],
   <span class="k">"owner_only"</span>: [<span class="s">"dashboard"</span>],
@@ -606,6 +631,10 @@ ${d.learned.map(t=>`  <span class="s">"${esc(t)}"</span>`).join(',\n')}
 
 <span class="d"># Same page, served as data.
 # Want more? get_owner_take or leave_message.</span>`)}</div></div>
+
+${d.status?`<div class="sec"><div class="h"><div class="in"><div class="blk" data-k="d-stat"><h2>Where it stands</h2><p><b>Now.</b> ${esc(d.status[0])}</p><p><b>Next.</b> ${esc(d.status[1])}</p></div></div></div>
+<div class="a">${ag(`<span class="lk" data-k="d-stat"><span class="k">"status"</span>: <span class="s">"${esc(d.status[0])}"</span>,
+<span class="k">"next"</span>: <span class="s">"${esc(d.status[1])}"</span></span>`)}</div></div>`:''}
 
 <div class="sec"><div class="h"><div class="in"><div class="nextp"><a href="#${i<3?'work':'more'}">← All work</a><a class="nx" href="#/p/${slug(nx.n)}">Next: ${esc(nx.n)} <span>→</span></a></div></div></div>
 <div class="a"><pre><span class="d">→ next: ${slug(nx.n)}</span></pre></div></div>`;
