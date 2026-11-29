@@ -215,3 +215,10 @@ def test_unknown_token_is_plain_404(live):
     r = httpx.post(f"{base}/g/not-a-real-token/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                    headers={"Accept": "application/json, text/event-stream"})
     assert r.status_code == 404 and r.json() == {"error": "not_found"}
+
+
+def test_author_comments_are_stripped_before_publish(tmp_path):
+    gw = gw_on(tmp_path)
+    publish(gw, md="<!-- note to self: skip the deadline -->\n" + SLICE)
+    body = call(gw.owner, "preview_slice", slug="gateway-background")["slice"]["body"]
+    assert "deadline" not in body and body.startswith("# Gateway background")
