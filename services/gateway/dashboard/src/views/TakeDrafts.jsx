@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { Badge, Button, Card, ErrorNote, timeAgo } from "../ui.jsx";
+import { Badge, Button, ErrorNote, Section, Who, inputCls, timeAgo } from "../ui.jsx";
 
 // Takes your triage agent drafted from Cortex for questions visitors asked that
 // no approved take answered. Nothing here is public until you tap Publish.
@@ -13,23 +13,19 @@ export default function TakeDrafts({ onChange }) {
   if (!data) return <ErrorNote error={error} />;
   if (data.gaps.length === 0) {
     return data.open > 0 ? (
-      <p className="text-xs text-neutral-500">
+      <p className="text-[14px] text-mute">
         {data.open} unanswered visitor {data.open === 1 ? "question is" : "questions are"} waiting for your triage agent to draft a take.
       </p>
     ) : null;
   }
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h2 className="text-sm font-semibold">Takes to review <span className="tabular-nums text-neutral-500">{data.gaps.length}</span></h2>
-        <p className="text-xs text-neutral-500">Drafted from Cortex. Public only if you publish.</p>
-      </div>
-      {data.gaps.map((g) => <DraftCard key={g.gap_id} g={g} onDone={() => { load(); onChange?.(); }} />)}
-    </div>
+    <Section label={`Takes to review · ${data.gaps.length}`} aside="Drafted from Cortex. Public only if you publish.">
+      {data.gaps.map((g) => <DraftRow key={g.gap_id} g={g} onDone={() => { load(); onChange?.(); }} />)}
+    </Section>
   );
 }
 
-function DraftCard({ g, onDone }) {
+function DraftRow({ g, onDone }) {
   const d = g.draft || {};
   const u = g.untrusted || {};
   const [title, setTitle] = useState(d.title || "");
@@ -49,49 +45,50 @@ function DraftCard({ g, onDone }) {
   };
 
   return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone="info">Draft take</Badge>
-        <Badge>asked {g.count}×</Badge>
-        <span className="text-xs text-neutral-500">last {timeAgo(g.last_seen)}</span>
+    <article className="rowin grid gap-x-6 gap-y-3 border-b border-rule py-5 md:grid-cols-[9rem_minmax(0,1fr)]">
+      <div className="flex flex-wrap items-baseline gap-2 md:block">
+        <Who accent>Draft take</Who>
+        <div className="font-mono text-[12px] text-mute md:mt-1">asked {g.count}× · {timeAgo(g.last_seen)}</div>
       </div>
 
-      {editing ? (
-        <div className="mt-2 space-y-2">
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80}
-            className="w-full rounded-lg border border-neutral-300 bg-white p-2 text-sm font-medium outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950" />
-          <textarea value={take} onChange={(e) => setTake(e.target.value)} rows={5}
-            className="w-full rounded-lg border border-neutral-300 bg-white p-2 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700 dark:bg-neutral-950" />
+      <div className="min-w-0 space-y-4">
+        {editing ? (
+          <div className="space-y-2">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} aria-label="Take title"
+              className={`${inputCls} font-semibold`} />
+            <textarea value={take} onChange={(e) => setTake(e.target.value)} rows={5} aria-label="Take" className={inputCls} />
+          </div>
+        ) : (
+          <div>
+            <h3 className="font-display text-[21px] font-extrabold leading-tight tracking-[-0.015em] sm:text-[24px]">{d.title}</h3>
+            <p className="mt-2 max-w-[42em] whitespace-pre-wrap break-words text-[16px] text-body">{d.take}</p>
+          </div>
+        )}
+
+        {/* Visitor wording: plain text, never markup. */}
+        <div className="rounded-xl bg-wash p-4 text-[14px]">
+          <Who>What visitors asked · unverified</Who>
+          {(u.examples || [u.topic]).map((x, i) => <p key={i} className="mt-1 break-words">“{x}”</p>)}
         </div>
-      ) : (
-        <div className="mt-2">
-          <div className="font-medium">{d.title}</div>
-          <p className="mt-1 whitespace-pre-wrap break-words text-sm">{d.take}</p>
+
+        {(d.rationale || d.sources?.length > 0) && (
+          <details className="text-[13px] text-mute">
+            <summary className="cursor-pointer font-semibold hover:text-ink">Why, and which memories it drew on</summary>
+            {d.rationale && <p className="mt-2">{d.rationale}</p>}
+            <ul className="mt-1 space-y-0.5 font-mono text-[12px]">
+              {(d.sources || []).map((s, i) => <li key={i}>{s.source} · {s.timestamp}</li>)}
+            </ul>
+          </details>
+        )}
+
+        <ErrorNote error={error} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" disabled={busy} onClick={() => decide("approve")}>{editing ? "Publish edited" : "Publish"}</Button>
+          <Button variant="danger" disabled={busy} onClick={() => decide("reject")}>Reject</Button>
+          {!editing && <Button variant="ghost" disabled={busy} onClick={() => setEditing(true)}>Edit first</Button>}
+          <Badge>goes live for every visiting agent</Badge>
         </div>
-      )}
-
-      {/* Visitor wording: plain text, never markup. */}
-      <div className="mt-3 border-l-2 border-amber-400 pl-3 text-sm">
-        <div className="text-xs font-medium text-amber-700 dark:text-amber-400">What visitors asked, unverified</div>
-        {(u.examples || [u.topic]).map((x, i) => <p key={i} className="break-words">“{x}”</p>)}
       </div>
-
-      <details className="mt-2 text-xs text-neutral-500">
-        <summary className="cursor-pointer">Why and from what</summary>
-        {d.rationale && <p className="mt-1">{d.rationale}</p>}
-        <ul className="mt-1 space-y-0.5">
-          {(d.sources || []).map((s, i) => <li key={i} className="mono">{s.source} · {s.timestamp}</li>)}
-        </ul>
-      </details>
-
-      <ErrorNote error={error} />
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy} onClick={() => decide("approve")}>
-          {editing ? "Publish edited" : "Publish"}
-        </Button>
-        <Button variant="danger" disabled={busy} onClick={() => decide("reject")}>Reject</Button>
-        {!editing && <Button disabled={busy} onClick={() => setEditing(true)}>Edit</Button>}
-      </div>
-    </Card>
+    </article>
   );
 }
