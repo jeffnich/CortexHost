@@ -327,17 +327,34 @@ def store_memory(
     overwrites in place) and skips similarity dedup — use for keyed/templated
     records like one-per-day sensor data, e.g. 'oura:2026-05-04'.
     """
+    caller = _caller(ctx)
+    out = _store(text, type, tags, source, when, dedupe_key, caller, "store_memory")
+    if out.get("stored"):
+        _log_access("store_memory", "write", ctx, [out["memory_id"]])
+    return json.dumps(out, default=str)
+
+
+def _store(
+    text: str,
+    type: str,
+    tags: list[str] | None,
+    source: str,
+    when: str | None,
+    dedupe_key: str | None,
+    caller: dict,
+    tool: str,
+) -> dict:
+    """Embed and upsert one memory. Shared by store_memory and the ingest routes."""
     text = (text or "").strip()
     if not text:
-        return json.dumps({"stored": False, "reason": "empty text"})
-    caller = _caller(ctx)
+        return {"stored": False, "reason": "empty text"}
     vec = _embed(text)
     if dedupe_key:
         mid = str(uuid.uuid5(uuid.NAMESPACE_URL, "cortex:" + dedupe_key))
     else:
         dups = _search(vec, 1, score_threshold=0.97)
         if dups:
-            return json.dumps({"stored": False, "reason": "near-duplicate", "existing": _fmt(dups[0])}, default=str)
+            return {"stored": False, "reason": "near-duplicate", "existing": _fmt(dups[0])}
         mid = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     ts = now
@@ -370,9 +387,8 @@ def store_memory(
         f"/collections/{COLLECTION}/points?wait=true",
         {"points": [{"id": mid, "vector": vec, "payload": payload}]},
     )
-    _log_write("store_memory", caller, mid)
-    _log_access("store_memory", "write", ctx, [mid])
-    return json.dumps({"stored": True, "memory_id": mid, "client": caller["client"]})
+    _log_write(tool, caller, mid)
+    return {"stored": True, "memory_id": mid, "client": caller["client"]}
 
 
 @mcp.tool()
@@ -704,6 +720,147 @@ def _ensure_client_index() -> None:
         print(f"client index not ensured: {exc}", file=sys.stderr)
 
 
+# ----------------------------------------------------------------------------
+# Browsing rollup (Chrome history)
+# ----------------------------------------------------------------------------
+# The Mac can only *read* Chrome's History file; everything that shapes or
+# writes memory happens here. capture/chrome_history_upload.py POSTs one day of
+# visits (domain, page title, hour; never URLs) plus that day's search terms,
+# and this turns it into ONE memory per day: counts, top domains, active hours,
+# and LLM-distilled topics. Titles and search terms are distill input only and
+# are not stored. dedupe_key <source>:<day> makes re-uploads overwrite in place.
+
+ROLLUP_MODEL = os.environ.get("CORTEX_ROLLUP_MODEL", "gpt-5-mini")
+_ROLLUP_TOP_DOMAINS = 15
+_ROLLUP_MAX_TITLES = 250
+_ROLLUP_MAX_SEARCHES = 120
+_ROLLUP_SYSTEM = (
+    "You summarize one day of the user's web browsing for their personal memory "
+    "system. Input: the day's page titles (with visit counts), search terms, and top "
+    "domains. Output the subjects they spent attention on, at the level of a topic, "
+    "not a page: e.g. 'Railway deploy debugging', 'terpene chemistry for candles'. "
+    "Merge near-duplicates. Skip pure navigation noise (inbox, login, new tab, search "
+    "result pages with no subject). Never output URLs, account numbers, secrets, or "
+    "verbatim private message text. Keep names of public products, companies, and topics.\n"
+    'Return STRICT JSON only: {"summary":"one or two plain sentences on what the '
+    "day's browsing was about\",\"topics\":[\"short topic phrase\", ...]} with 3-12 "
+    "topics ordered by how much attention they got."
+)
+
+
+def _hour_label(h: int) -> str:
+    return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
+
+
+def _distill_browsing(day, domains, titles, searches) -> dict:
+    lines = [f"Date: {day:%A %B %d, %Y}", "", "Top domains:"]
+    lines += [f"  {d} ({n})" for d, n in domains.most_common(30)]
+    lines += ["", "Page titles (visits):"]
+    lines += [f"  {t} ({n})" for t, n in titles.most_common(_ROLLUP_MAX_TITLES)]
+    if searches:
+        lines += ["", "Search terms:"] + [f"  {q}" for q in searches[:_ROLLUP_MAX_SEARCHES]]
+    try:
+        resp = _openai.chat.completions.create(
+            model=ROLLUP_MODEL,
+            messages=[{"role": "system", "content": _ROLLUP_SYSTEM}, {"role": "user", "content": "\n".join(lines)}],
+            response_format={"type": "json_object"},
+        )
+        data = json.loads(resp.choices[0].message.content or "{}")
+        topics = [str(t).strip() for t in data.get("topics", []) if str(t).strip()]
+        return {"summary": str(data.get("summary") or "").strip(), "topics": topics[:12]}
+    except Exception as exc:  # store a domains-only rollup rather than nothing
+        print(f"browsing distill failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return {"summary": "", "topics": []}
+
+
+def build_browsing_rollup(body: dict) -> dict:
+    """Upload body -> {text, when, dedupe_key, tags, visits, domains}. Raises ValueError on bad input."""
+    from collections import Counter
+    from datetime import date as _date
+
+    source = _clean_label(body.get("source")) or "chrome-history"
+    try:
+        day = _date.fromisoformat(str(body.get("day")))
+    except ValueError:
+        raise ValueError("day must be YYYY-MM-DD") from None
+    visits = body.get("visits") or []
+    if not isinstance(visits, list):
+        raise ValueError("visits must be a list")
+    domains, titles, hours = Counter(), Counter(), Counter()
+    for v in visits:
+        if not isinstance(v, dict):
+            continue
+        d = str(v.get("domain") or "").strip().lower()[:200]
+        if not d:
+            continue
+        domains[d] += 1
+        t = str(v.get("title") or "").strip()[:300]
+        if t:
+            titles[f"{t} [{d}]"] += 1
+        h = v.get("hour")
+        if isinstance(h, int) and 0 <= h <= 23:
+            hours[h] += 1
+    total = sum(domains.values())
+    if not total:
+        return {"visits": 0}
+    searches = [str(q).strip()[:200] for q in (body.get("searches") or []) if str(q).strip()]
+    profiles = [str(p)[:60] for p in (body.get("profiles") or []) if str(p).strip()]
+
+    distilled = _distill_browsing(day, domains, titles, searches)
+    parts = [f"Chrome browsing rollup for {day:%a %b} {day.day}, {day.year}: {total} page visits across {len(domains)} domains."]
+    if distilled["summary"]:
+        parts.append(distilled["summary"])
+    if distilled["topics"]:
+        parts.append("Topics: " + "; ".join(distilled["topics"]) + ".")
+    parts.append("Top domains: " + ", ".join(f"{d} ({n})" for d, n in domains.most_common(_ROLLUP_TOP_DOMAINS)) + ".")
+    if hours:
+        hs = sorted(hours)
+        parts.append(
+            f"Active roughly {_hour_label(hs[0])} to {_hour_label(hs[-1])}, "
+            f"busiest around {_hour_label(hours.most_common(1)[0][0])}."
+        )
+    if len(profiles) > 1:
+        parts.append(f"Profiles: {', '.join(profiles)}.")
+    return {
+        "text": " ".join(parts),
+        "when": day.isoformat(),
+        "dedupe_key": f"{source}:{day.isoformat()}",
+        "source": source,
+        "tags": [source, "browsing", "daily-rollup"],
+        "visits": total,
+        "domains": len(domains),
+    }
+
+
+def register_browsing_route(secret: str) -> None:
+    """POST /<secret>/ingest/browsing: one day of visits in, one rollup memory out."""
+    import asyncio
+
+    from starlette.responses import JSONResponse
+
+    @mcp.custom_route(f"/{secret}/ingest/browsing", methods=["POST"])
+    async def ingest_browsing(request):
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            rollup = await asyncio.to_thread(build_browsing_rollup, body)
+        except ValueError as exc:
+            return JSONResponse({"stored": False, "reason": str(exc)}, status_code=400)
+        if not rollup.get("visits"):
+            return JSONResponse({"stored": False, "reason": "no visits"})
+        caller = {"client": _clean_label(request.headers.get("x-cortex-client")) or rollup["source"],
+                  "user_agent": request.headers.get("user-agent", "")[:200]}
+        out = await asyncio.to_thread(
+            _store, rollup["text"], "fact", rollup["tags"], rollup["source"],
+            rollup["when"], rollup["dedupe_key"], caller, "ingest_browsing",
+        )
+        if out.get("stored"):
+            _record_access("ingest_browsing", "write", caller["client"], [out["memory_id"]], f"day: {rollup['when']}")
+        out.update({"day": rollup["when"], "visits": rollup["visits"], "domains": rollup["domains"], "text": rollup["text"]})
+        return JSONResponse(out)
+
+
 def register_access_route(secret: str) -> None:
     """GET /<secret>/access.json: the access log plus a chain check, for the owner dashboard."""
     from starlette.responses import JSONResponse, Response
@@ -738,4 +895,5 @@ if __name__ == "__main__":
     mcp.settings.port = int(os.environ.get("PORT", "8080"))
     mcp.settings.streamable_http_path = f"/{secret}/mcp"
     register_access_route(secret)
+    register_browsing_route(secret)
     mcp.run(transport="streamable-http")
