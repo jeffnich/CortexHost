@@ -8,7 +8,7 @@
 }
 
 :{$PORT:8080} {
-	@site path / /index.html
+	@site path / /index.html /talk.js
 	handle @site {
 		root * /srv
 		encode gzip
