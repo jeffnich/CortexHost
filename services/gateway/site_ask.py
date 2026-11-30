@@ -183,8 +183,11 @@ def routes(gw) -> list:
         who = caller.get("rate_key") or "anon"
         wait = gw.limiter.check(f"site:{who}", ASKS_PER_10MIN, 600) or gw.limiter.check("site:global", ASKS_PER_DAY, 86400)
         if wait:
-            gw.store.audit(trace_id="tr_" + uuid.uuid4().hex[:12], tier="public", tool="site_ask", client="site",
-                           ip_hash=caller["ip_hash"], args={"q": q[:80]}, outcome="rate_limited", detail=None)
+            if gw.should_audit_rate_limited(who):
+                gw.store.audit(trace_id="tr_" + uuid.uuid4().hex[:12], tier="public", tool="site_ask",
+                               client="site",
+                               ip_hash=caller["ip_hash"], args={"q": q[:80]}, outcome="rate_limited",
+                               detail=None)
             return err("rate_limited", 429, retry_after_s=int(wait))
 
         kind = classify(q)

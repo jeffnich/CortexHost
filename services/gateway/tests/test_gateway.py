@@ -573,3 +573,18 @@ def test_dockerfile_copies_every_local_module_server_imports():
     local = {p.stem for p in here.glob("*.py")}
     imported = {m for m in local if re.search(rf"^(import {m}\b|from {m} import)", src, re.M)}
     assert imported and not [m for m in imported if f"{m}.py" not in copy.split()]
+
+
+def test_global_daily_call_cap(tmp_path):
+    gw = make_gateway(tmp_path, calls_per_day=3)
+    results = [call(gw.public, "ask_about_owner", question="what does Ada work on") for _ in range(4)]
+    assert [r["ok"] for r in results] == [True, True, True, False]
+    assert results[3]["error"] == "rate_limited"
+
+
+def test_rate_limited_flood_is_sampled_in_audit(tmp_path):
+    gw = make_gateway(tmp_path, calls_per_10min=1)
+    for _ in range(20):
+        call(gw.public, "ask_about_owner", question="hello there Ada")
+    outcomes = [e["outcome"] for e in gw.store.recent_audit(50, "public")]
+    assert outcomes.count("ok") == 1 and outcomes.count("rate_limited") == 1
