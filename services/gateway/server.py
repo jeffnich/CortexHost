@@ -29,6 +29,8 @@ Env:
   GATEWAY_IP_SALT          salt for hashed IPs in the audit log (default derived
                            from the owner secret)
   GATEWAY_CALLS_PER_10MIN  per-IP public tool calls (default 60)
+  GATEWAY_CALLS_PER_DAY    global public tool calls, all callers together (default 5000);
+                           past it the public tier answers rate_limited until the window rolls
   GATEWAY_WRITES_PER_HOUR  per-IP queue writes (default 5)
   GATEWAY_WRITES_PER_DAY   global queue writes (default 100)
   GATEWAY_MAX_PENDING      refuse new requests past this many pending (default 200)
@@ -157,6 +159,7 @@ class Config:
     db_path: str = "/data/gateway.db"
     ip_salt: str = ""
     calls_per_10min: int = 60
+    calls_per_day: int = 5000
     writes_per_hour: int = 5
     writes_per_day: int = 100
     max_pending: int = 200
@@ -208,6 +211,7 @@ class Config:
             db_path=e.get("GATEWAY_DB_PATH", "/data/gateway.db"),
             ip_salt=e.get("GATEWAY_IP_SALT", "") or hashlib.sha256(f"ip-salt:{secret}".encode()).hexdigest(),
             calls_per_10min=int(e.get("GATEWAY_CALLS_PER_10MIN", 60)),
+            calls_per_day=int(e.get("GATEWAY_CALLS_PER_DAY", 5000)),
             writes_per_hour=int(e.get("GATEWAY_WRITES_PER_HOUR", 5)),
             writes_per_day=int(e.get("GATEWAY_WRITES_PER_DAY", 100)),
             max_pending=int(e.get("GATEWAY_MAX_PENDING", 200)),
@@ -413,15 +417,17 @@ class Gateway:
                      ip_hash=caller["ip_hash"], args=args)
 
         def reply(payload: dict, outcome: str, detail: str | None = None) -> str:
-            self.store.audit(**audit, outcome=outcome, detail=detail)
+            if outcome != "rate_limited" or self.should_audit_rate_limited(who):
+                self.store.audit(**audit, outcome=outcome, detail=detail)
             payload["trace_id"] = trace_id
             if tier == "public":
                 payload["permission"] = TOOL_PERMISSIONS.get(tool) or _SITE_PERMISSIONS.get(tool, "queued")
             return json.dumps(payload, default=str)
 
+        who = caller.get("rate_key") or caller["client"]
         if tier in ("public", "grant"):
-            who = caller.get("rate_key") or caller["client"]
-            wait = self.limiter.check(f"calls:{who}", self.cfg.calls_per_10min, 600)
+            wait = (self.limiter.check(f"calls:{who}", self.cfg.calls_per_10min, 600)
+                    or self.limiter.check("calls:global", self.cfg.calls_per_day, 86400))
             if not wait and write:
                 wait = self.limiter.check(f"writes:{who}", self.cfg.writes_per_hour, 3600)
                 if not wait:
@@ -436,6 +442,12 @@ class Gateway:
             print(f"gateway error tool={tool} trace={trace_id}: {exc!r}", file=sys.stderr, flush=True)
             return reply({"ok": False, "error": "internal_error"}, "error", repr(exc))
         return reply({"ok": True, **result}, "ok")
+
+    def should_audit_rate_limited(self, who: str) -> bool:
+        """A flood past the limits must not grow the audit log without bound: keep one
+        rate_limited row per caller network a minute, and at most 2000 a day overall."""
+        return not (self.limiter.check(f"rl-audit:{who}", 1, 60)
+                    or self.limiter.check("rl-audit:global", 2000, 86400))
 
     def _note(self) -> str:
         return NOT_A_COMMITMENT.format(owner=self.cfg.owner_name)
