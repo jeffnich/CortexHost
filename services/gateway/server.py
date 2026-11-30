@@ -64,6 +64,8 @@ Env:
                            the private key never has to leave the server. Neither = unsigned, no outbound.
   GATEWAY_OUTBOUND_POLICY  outbound policy YAML, inline; or
   GATEWAY_OUTBOUND_POLICY_PATH  path to it (see outbound_policy.example.yaml). Unset = outbound off.
+  GATEWAY_SITE_ORIGINS     comma-separated browser origins allowed to POST /api/ask (the site's
+                           talk box, site_ask.py). Default GATEWAY_PUBLIC_URL.
   GATEWAY_GRANTS           on = enable context grants: owner tools to publish slices and create
                            grants, and the grant tier at /g/<token>/mcp. Default off.
 
@@ -113,6 +115,7 @@ from store import REQUEST_STATUSES, Store
 import takes_loop
 import dashboard
 import grants
+import site_ask
 
 # Every public tool and what it may do without the owner. Shown to visitors in
 # each response so an agent knows whether it got an answer or filed a request.
@@ -124,6 +127,8 @@ TOOL_PERMISSIONS = {
     "leave_message": "queued",
     "check_request": "auto",        # requester's own request, token-gated
 }
+# Not an MCP tool: the site's talk box (site_ask.py), routed over the same material.
+_SITE_PERMISSIONS = {"site_ask": "auto"}
 
 NOT_A_COMMITMENT = (
     "Automated response from {owner}'s agent gateway. It answers only from a public "
@@ -175,6 +180,7 @@ class Config:
     signing_key_path: str = ""
     outbound_policy: str = ""
     grants_enabled: bool = False
+    site_origins: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -225,6 +231,7 @@ class Config:
             signing_key_path=e.get("GATEWAY_SIGNING_KEY_PATH", "/data/signing.key").strip(),
             outbound_policy=policy,
             grants_enabled=e.get("GATEWAY_GRANTS", "").strip().lower() in ("1", "on", "true", "yes"),
+            site_origins=e.get("GATEWAY_SITE_ORIGINS", "").strip(),
         )
 
 
@@ -362,8 +369,8 @@ class Gateway:
 
     # ---- caller identity + bookkeeping ---------------------------------------
 
-    def _caller(self, ctx: Context | None) -> dict:
-        """Best-effort label and hashed IP. Never raises."""
+    def _caller(self, ctx: Context | None, request=None) -> dict:
+        """Best-effort label and hashed IP. Never raises. `request` is for plain HTTP callers (the site)."""
         label = ip = client_name = ua = None
         try:
             params = ctx.session.client_params if ctx else None
@@ -372,7 +379,7 @@ class Gateway:
         except Exception:
             pass
         try:
-            req = ctx.request_context.request if ctx else None
+            req = request if request is not None else (ctx.request_context.request if ctx else None)
             if req is not None:
                 label = clean_label(req.query_params.get("client")) or clean_label(req.headers.get("x-cortex-client"))
                 ua = (req.headers.get("user-agent") or "").lower()
@@ -382,9 +389,12 @@ class Gateway:
                 ip = fwd.split(",")[-1].strip() if fwd else (req.client.host if req.client else None)
         except Exception:
             pass
+        if not label and request is not None:
+            label = "site"  # a browser on the site's talk box, not an agent
         if not label:
             hay = f"{client_name or ''} {ua or ''}".lower()
             label = next((lbl for pat, lbl in _CLIENT_PATTERNS if pat in hay), None) or clean_label(client_name)
+
         return {
             "client": label or "unknown",
             "ip_hash": hash_ip(ip, self.cfg.ip_salt),
@@ -394,10 +404,11 @@ class Gateway:
             "rate_key": hash_ip(network_of(ip), self.cfg.ip_salt),
         }
 
-    def _call(self, tier: str, tool: str, ctx: Context | None, args: dict, fn, *, write: bool = False) -> str:
+    def _call(self, tier: str, tool: str, ctx: Context | None, args: dict, fn, *, write: bool = False,
+              request=None) -> str:
         """Run one tool call: rate limit (public), execute, audit. Returns JSON text."""
         trace_id = "tr_" + uuid.uuid4().hex[:12]
-        caller = self._caller(ctx)
+        caller = self._caller(ctx, request) if request is not None else self._caller(ctx)
         audit = dict(trace_id=trace_id, tier=tier, tool=tool, client=caller["client"],
                      ip_hash=caller["ip_hash"], args=args)
 
@@ -405,7 +416,7 @@ class Gateway:
             self.store.audit(**audit, outcome=outcome, detail=detail)
             payload["trace_id"] = trace_id
             if tier == "public":
-                payload["permission"] = TOOL_PERMISSIONS.get(tool, "queued")
+                payload["permission"] = TOOL_PERMISSIONS.get(tool) or _SITE_PERMISSIONS.get(tool, "queued")
             return json.dumps(payload, default=str)
 
         if tier in ("public", "grant"):
@@ -1013,7 +1024,7 @@ class Gateway:
         well_known = [Route(CARD_PATH, card), Route(JWKS_PATH, jwks), Route(DIRECTORY_PATH, directory)]
 
         return Starlette(
-            routes=[Route("/healthz", healthz), *well_known, *dashboard.routes(self),
+            routes=[Route("/healthz", healthz), *well_known, *dashboard.routes(self), *site_ask.routes(self),
                     *public_app.routes, *owner_app.routes, *triage_routes, *grant_routes],
             lifespan=lifespan,
         )

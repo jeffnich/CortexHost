@@ -1,3 +1,3 @@
 FROM caddy:2.8.4-alpine
 COPY Caddyfile /etc/caddy/Caddyfile
-COPY index.html /srv/index.html
+COPY index.html talk.js /srv/
