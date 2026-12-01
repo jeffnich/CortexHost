@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import brief
+import xdigest
 
 SECRET = os.environ["BRIEF_PATH_SECRET"]
 PORT = int(os.environ.get("PORT", "8080"))
@@ -122,6 +123,10 @@ def daily_loop():
         print(f"boot generate error: {type(e).__name__}: {e}", flush=True)
     while True:
         time.sleep(_seconds_until(BRIEF_HOUR_UTC))
+        try:  # X digest first, so the brief sees it in its lookback window
+            xdigest.generate()
+        except Exception as e:
+            print(f"x digest error: {type(e).__name__}: {e}", flush=True)
         try:
             d, b = brief.generate()
             print(f"brief generated: {d} :: {b.get('headline','')[:90]}", flush=True)
