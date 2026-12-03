@@ -267,6 +267,7 @@ def _search(vector, limit: int, extra_must=None, score_threshold: float = 0.25):
 def _fmt(hit: dict) -> dict:
     p = hit.get("payload") or {}
     return {
+        "id": str(hit.get("id") or p.get("memory_id") or "") or None,
         "score": round(hit.get("score"), 3) if isinstance(hit.get("score"), (int, float)) else None,
         "text": p.get("text", ""),
         "timestamp": p.get("created_at") or p.get("timestamp"),
