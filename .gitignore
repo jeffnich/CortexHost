@@ -16,4 +16,5 @@ uploads/
 viz/
 logs/
 *.log
+gateway-profile.md
 *.bak-*

@@ -1,0 +1,87 @@
+/* Self-hosted fonts: the page's CSP allows nothing third-party. Latin subsets only. */
+@import "@fontsource/inter-tight/latin-800.css";
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-500.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
+@import "tailwindcss";
+
+/* Same visual language as jeffnicholson.ai: ink on paper, one signal red,
+   Inter Tight for headlines, Plex Mono for anything machine-shaped. */
+:root {
+  color-scheme: light;
+  --paper: #ffffff;
+  --wash: #f3f3f1;
+  --ink: #0b0b0b;
+  --body: #262626;
+  --mute: #5c5c5c;
+  --rule: #e4e4e4;
+  --red: #e4002b;
+  --red-wash: #fff0f2;
+  --ok: #13693a;
+  --ok-bg: #dff3e6;
+  --q: #7a5600;
+  --q-bg: #fff3cf;
+  --no: #b0001f;
+  --no-bg: #fde3e8;
+  /* chart roles: validated categorical slots, light steps */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #0b0b0b;
+    --wash: #181817;
+    --ink: #f2f2ec;
+    --body: #d9d9d3;
+    --mute: #96968f;
+    --rule: #2a2a28;
+    --red: #ff3355;
+    --red-wash: #2a0b12;
+    --ok: #7bdc9b;
+    --ok-bg: #10291b;
+    --q: #f5c451;
+    --q-bg: #2e240a;
+    --no: #ff8a8a;
+    --no-bg: #33101a;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+  }
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-wash: var(--wash);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-mute: var(--mute);
+  --color-rule: var(--rule);
+  --color-accent: var(--red);
+  --color-accent-wash: var(--red-wash);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-q: var(--q);
+  --color-q-bg: var(--q-bg);
+  --color-no: var(--no);
+  --color-no-bg: var(--no-bg);
+  --font-display: "Inter Tight", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body {
+  @apply bg-paper font-sans text-[15px] leading-[1.55] text-ink antialiased;
+}
+::selection { background: var(--red); color: #fff; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; border-radius: 4px; }
+
+
+@keyframes rowin { from { opacity: 0; transform: translateY(4px); } }
+.rowin { animation: rowin .25s ease-out; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
