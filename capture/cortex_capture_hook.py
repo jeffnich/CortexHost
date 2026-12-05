@@ -11,6 +11,8 @@ Gates (default-deny):
   1. off-record:  CORTEX_CAPTURE_OFF=1 in env, or a .cortex-offrecord file in cwd
   2. allowlist:   cwd must start with a prefix in ~/.cortex/capture/allowlist.txt
   3. transcript:  transcript_path must exist
+  4. scheduled:   skip sessions whose first turn is a <scheduled-task ...> block
+                  (cron/routine runs; their output lives in the vault, not Cortex)
 Anything that fails a gate is a silent no-op (logged to capture.log, not captured).
 
   echo '<hook json>' | python3 cortex_capture_hook.py             # live
@@ -53,8 +55,48 @@ def allowed(cwd):
         p = raw.strip()
         if not p or p.startswith("#"):
             continue
+        if p.startswith("="):  # exact-match only: "=/Users/x/dev" allows dev itself, not its subfolders
+            if cwd.rstrip("/") == p[1:].strip().rstrip("/"):
+                return True
+            continue
         if cwd == p or cwd.startswith(p.rstrip("/") + "/"):
             return True
+    return False
+
+
+def is_scheduled_task(transcript_path):
+    """True if this session is a scheduled/cron run, not interactive work.
+
+    Automated runs (classify-inbox, eod-rollup, session-digest, foresight, ...)
+    open with a <scheduled-task name="..."> block as their first user turn. Their
+    product already lands in the vault/digests, so capturing them as sparks just
+    floods the corpus. Detection is first-user-turn only, so an interactive
+    session that merely mentions a scheduled task later is never misclassified.
+    """
+    try:
+        with open(transcript_path, encoding="utf-8", errors="ignore") as fh:
+            for _ in range(500):  # first user turn is early; don't scan huge files
+                line = fh.readline()
+                if not line:
+                    break
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                if obj.get("type") != "user":
+                    continue
+                content = obj.get("message", {}).get("content")
+                text = ""
+                if isinstance(content, str):
+                    text = content
+                elif isinstance(content, list):
+                    for part in content:
+                        if isinstance(part, dict) and part.get("type") == "text":
+                            text = part.get("text", "")
+                            break
+                return text.lstrip().startswith("<scheduled-task")
+    except Exception:
+        pass
     return False
 
 
@@ -96,6 +138,13 @@ def main():
         line = log(session_id, project, "allow", "skipped-no-transcript")
         if dry:
             print(f"DECISION: SKIP (transcript missing): {transcript}\n" + line, end="")
+        return
+
+    # gate 4: skip scheduled/cron runs (routine output lives in the vault)
+    if is_scheduled_task(transcript):
+        line = log(session_id, project, "scheduled", "skipped-scheduled")
+        if dry:
+            print("DECISION: SKIP (scheduled-task run)\n" + line, end="")
         return
 
     job = {

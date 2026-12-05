@@ -120,6 +120,11 @@ def parse_transcript(path: Path) -> tuple[str, int]:
                     text = content
                 elif isinstance(content, list):
                     parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+                    # Project-thread sessions reply to Jeff only through the hearthbot
+                    # post_message tool, so their visible answers live in tool_use input.
+                    parts += [str((b.get("input") or {}).get("text", "")) for b in content
+                              if isinstance(b, dict) and b.get("type") == "tool_use"
+                              and str(b.get("name", "")).endswith("hearthbot__post_message")]
                     text = "\n".join(p for p in parts if p)
                 text = text.strip()
                 if not text or len(text) < 2:
