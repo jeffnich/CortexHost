@@ -96,7 +96,7 @@ def recent(hours=LOOKBACK_H):
     # don't feed the brief its own past output (or foresight) back in -> echo chamber
     # exclude self-output AND machine-written sources (e.g. obsidian agent notes):
     # the brief reports what the USER did, not what their automations wrote
-    flt["must_not"] = [{"key": "source", "match": {"any": ["cortex-brief", "foresight", "obsidian", "cortex-health"]}}]
+    flt["must_not"] = [{"key": "source", "match": {"any": ["cortex-brief", "foresight", "obsidian", "cortex-health", "x-digest"]}}]
     pts = _scroll(flt, limit=800)
     rows = []
     for p in pts:
@@ -190,6 +190,26 @@ def store_brief(b, date_str):
     return mid
 
 
+def store_memory_text(text, dkey, source, tags, when=None, meta=None):
+    """Upsert one keyed memory (re-running the same dkey overwrites in place)."""
+    vec = _oa.embeddings.create(model=EMBED_MODEL, input=[text[:8000]]).data[0].embedding
+    mid = str(uuid.uuid5(uuid.NAMESPACE_URL, "cortex:" + dkey))
+    now = datetime.now(timezone.utc)
+    ts = when or now
+    payload = {
+        "memory_id": mid, "id": mid, "text": text, "user_id": SCOPED,
+        "tenant_id": TENANT, "tenantId": TENANT,
+        "created_at": ts.isoformat(), "created_at_ts": ts.timestamp(),
+        "updated_at": now.isoformat(), "updated_at_ts": now.timestamp(),
+        "source": source, "tags": tags, "type_hint": source,
+        "metadata": {"channel": "cortex-brief", **(meta or {})},
+    }
+    requests.put(f"{QDRANT}/collections/{COLL}/points?wait=true",
+                 json={"points": [{"id": mid, "vector": vec, "payload": payload}]},
+                 headers=HDR, timeout=60).raise_for_status()
+    return mid
+
+
 def history(n=8):
     pts = _scroll(_user_flt([{"key": "source", "match": {"value": "cortex-brief"}}]), limit=120)
     pts.sort(key=lambda p: p.get("payload", {}).get("created_at_ts", 0), reverse=True)
@@ -201,6 +221,18 @@ def history(n=8):
     return out
 
 
+def x_digest_lines(max_age_h=30):
+    """The latest X digest (written by xdigest.py) as display lines; [] if none is fresh.
+    Kept out of the synthesis: it is what the lane said, not what the user did."""
+    latest = latest_by_source("x-digest", 1, max_age_h=max_age_h)
+    if not latest:
+        return []
+    lines = [l.strip() for l in latest[0].splitlines() if l.strip()]
+    head = lines[0].split(": ", 1)[-1] if lines else ""
+    body = [l[2:] if l.startswith("- ") else l for l in lines[1:] if not l.startswith("(") and not l.endswith(":")]
+    return [head] + body if head else body
+
+
 def generate():
     """Pull -> synthesize -> store. Returns (date_str, brief_dict)."""
     date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -208,6 +240,7 @@ def generate():
     oura = latest_by_source("oura", 3, max_age_h=48)  # dead feeds must not masquerade as yesterday
     prior = [h["brief"] for h in history(3) if h.get("brief")]
     b = synthesize(rows, oura, prior=prior)
+    b["on_x"] = x_digest_lines()
     try:
         store_brief(b, date_str)
     except Exception as e:
@@ -241,11 +274,12 @@ def render_page(latest, hist, embed=False):
             "patterns": [s for s in (b.get("patterns") or []) if s],
             "open_loops": [s for s in (b.get("open_loops") or []) if s],
             "focus": [s for s in (b.get("focus") or []) if s],
+            "on_x": [s for s in (b.get("on_x") or []) if s],
         })
     if not briefs:
         briefs = [{"date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
                    "headline": "No brief yet", "narrative": "The brief composes each morning.",
-                   "sub": "", "patterns": [], "open_loops": [], "focus": []}]
+                   "sub": "", "patterns": [], "open_loops": [], "focus": [], "on_x": []}]
     body_cls = "embed" if embed else ""
     data_json = json.dumps(briefs)
     return f"""<!doctype html><html><head><meta charset="utf-8">
@@ -286,7 +320,7 @@ function esc(s){{return (s||'').replace(/[&<>]/g,function(c){{return {{'&':'&amp
 function sec(t,items){{return (items&&items.length)?'<div class="sec"><h2>'+t+'</h2><ul>'+items.map(function(x){{return '<li>'+esc(x)+'</li>'}}).join('')+'</ul></div>':''}}
 function show(n){{i=Math.max(0,Math.min(B.length-1,n));var b=B[i];
   document.getElementById('date').textContent='Daily brief · '+b.date;
-  document.getElementById('body').innerHTML='<h1>'+esc(b.headline)+'</h1><div class="sub">'+esc(b.sub)+'</div><p class="narr">'+esc(b.narrative)+'</p>'+sec('Patterns',b.patterns)+sec('Open loops',b.open_loops)+sec("Today's focus",b.focus);
+  document.getElementById('body').innerHTML='<h1>'+esc(b.headline)+'</h1><div class="sub">'+esc(b.sub)+'</div><p class="narr">'+esc(b.narrative)+'</p>'+sec('Patterns',b.patterns)+sec('Open loops',b.open_loops)+sec("Today's focus",b.focus)+sec('On X',b.on_x);
   document.getElementById('prev').disabled=(i>=B.length-1);
   document.getElementById('next').disabled=(i<=0);}}
 document.getElementById('prev').onclick=function(){{show(i+1)}};
