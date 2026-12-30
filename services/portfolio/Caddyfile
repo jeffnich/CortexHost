@@ -20,6 +20,22 @@
 		file_server
 	}
 
+	# Public pages for the Trial by Machine YouTube channel and its private upload app.
+	@tbm path /trial-by-machine /trial-by-machine/ /trial-by-machine/privacy
+	handle @tbm {
+		root * /srv
+		rewrite /trial-by-machine /trial-by-machine/index.html
+		rewrite /trial-by-machine/ /trial-by-machine/index.html
+		rewrite /trial-by-machine/privacy /trial-by-machine/privacy.html
+		encode gzip
+		header {
+			Cache-Control "public, max-age=300"
+			X-Content-Type-Options nosniff
+			Referrer-Policy strict-origin-when-cross-origin
+		}
+		file_server
+	}
+
 	handle /portfolio-healthz {
 		respond "ok" 200
 	}

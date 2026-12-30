@@ -3,6 +3,8 @@
 Jeff's site at https://jeffnicholson.ai: one static page behind a small Caddy edge.
 
 - `/` serves `index.html`.
+- `/trial-by-machine` and `/trial-by-machine/privacy` serve two small static pages for
+  Jeff's YouTube channel. Google's app settings link to them, so keep the URLs working.
 - Every other path (`/mcp`, `/.well-known/agent-card.json`, the owner dashboard) is
   passed to `cortex-gateway` over Railway's private network with the original Host
   and X-Forwarded-For, so the gateway behaves exactly as it did when the domain
