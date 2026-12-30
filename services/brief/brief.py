@@ -29,7 +29,7 @@ COLL = os.getenv("QDRANT_COLLECTION", "memories")
 TENANT = os.getenv("CORTEX_TENANT_ID", "")
 USER = os.getenv("CORTEX_USER_ID", "")
 SCOPED = f"{TENANT}:{USER}"
-MODEL = os.getenv("BRIEF_MODEL", "gpt-5-mini")
+MODEL = os.getenv("BRIEF_MODEL", "gpt-6.1-terra")
 EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 LOOKBACK_H = float(os.getenv("BRIEF_LOOKBACK_H", "26"))
 

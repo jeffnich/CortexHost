@@ -164,11 +164,14 @@ def main():
             prev = json.loads(out_path.read_text())
             prev_ts = datetime.fromisoformat(prev.get("captured_at", "1970-01-01T00:00:00+00:00")).timestamp()
             tr = Path(job["transcript_path"])
-            if not tr.exists() or tr.stat().st_mtime <= prev_ts:
+            # An empty capture without the mark may be an outage that was recorded as
+            # "nothing to keep" (that happened when a model was retired): read it once more.
+            empty_unproven = not prev.get("sparks") and not prev.get("distill_ok")
+            if not tr.exists() or (tr.stat().st_mtime <= prev_ts and not empty_unproven):
                 log(sid, project, "allow", "dup-skip")
                 job_path.unlink(missing_ok=True)
                 return
-            log(sid, project, "allow", "recapture-grown")
+            log(sid, project, "allow", "recapture-empty" if empty_unproven else "recapture-grown")
         except Exception:
             log(sid, project, "allow", "dup-skip")
             job_path.unlink(missing_ok=True)
@@ -211,7 +214,7 @@ def main():
         "reason": job.get("reason"), "source": "claude-code",
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "n_turns": n_turns, "pushed": pushed, "pushed_all": pushed == len(records),
-        "sparks": sparks,
+        "sparks": sparks, "distill_ok": True,
     }
     out_path.write_text(json.dumps(rec, indent=2))
     status = "captured+pushed" if pushed == len(records) else ("captured+partial" if pushed else "captured+pushfail")

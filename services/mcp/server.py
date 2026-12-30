@@ -731,7 +731,7 @@ def _ensure_client_index() -> None:
 # and LLM-distilled topics. Titles and search terms are distill input only and
 # are not stored. dedupe_key <source>:<day> makes re-uploads overwrite in place.
 
-ROLLUP_MODEL = os.environ.get("CORTEX_ROLLUP_MODEL", "gpt-5-mini")
+ROLLUP_MODEL = os.environ.get("CORTEX_ROLLUP_MODEL", "gpt-6.1-terra")
 _ROLLUP_TOP_DOMAINS = 15
 _ROLLUP_MAX_TITLES = 250
 _ROLLUP_MAX_SEARCHES = 120
