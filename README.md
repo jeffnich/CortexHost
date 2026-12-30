@@ -119,7 +119,7 @@ See [docs/capture-setup.md](docs/capture-setup.md) for ongoing auto-capture
 - **Self-hosted**: the stack itself is free (Docker on your machine). A small
   cloud box or Railway-style deploy runs ~$5-10/month.
 - **OpenAI usage**: embeddings are fractions of a cent per thousand memories;
-  the daily brief + weekly foresight cost pennies a day on `gpt-5-mini`. The
+  the daily brief + weekly foresight cost pennies a day on `gpt-6.1-terra`. The
   one real line item is the one-time distill of a big ChatGPT export — a few
   dollars for hundreds of conversations. Set `BRIEF_MODEL`/`BACKFILL_MODEL`
   to trade quality vs cost.

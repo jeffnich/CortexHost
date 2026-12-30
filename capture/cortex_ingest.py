@@ -29,7 +29,7 @@ from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
 MCP_URL = os.getenv("CORTEX_MCP_URL", "")
 USER_NAME = os.getenv("CORTEX_USER_NAME", "the user")
 EXCLUDE_EXTRA = os.getenv("CORTEX_EXCLUDE", "")
-DISTILL_MODEL = os.getenv("BACKFILL_MODEL", "gpt-5-mini")
+DISTILL_MODEL = os.getenv("BACKFILL_MODEL", "gpt-6.1-terra")
 CHUNK_CHARS = 48000
 MAX_CHUNKS = 6
 

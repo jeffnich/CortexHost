@@ -44,7 +44,7 @@ TENANT = os.getenv("CORTEX_TENANT_ID", "")
 USER_RAW = os.getenv("CORTEX_USER_ID", "")
 SCOPED_USER = f"{TENANT}:{USER_RAW}"
 
-DISTILL_MODEL = os.getenv("BACKFILL_MODEL", "gpt-5-mini")
+DISTILL_MODEL = os.getenv("BACKFILL_MODEL", "gpt-6.1-terra")
 EMBED_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 MIN_TURNS = 4
 CHUNK_CHARS = 48000
@@ -147,7 +147,10 @@ def chunks_of(text: str):
 
 
 def distill(text: str, project: str) -> list[dict]:
+    """Transcript -> sparks. Raises if any chunk failed: an empty list has to mean
+    "nothing worth keeping", never "the model was down", or the session is lost."""
     sparks = []
+    failed = None
     for chunk in chunks_of(text):
         try:
             resp = _openai.chat.completions.create(
@@ -164,7 +167,10 @@ def distill(text: str, project: str) -> list[dict]:
                 if t:
                     sparks.append({"text": t, "type": s.get("type", "note")})
         except Exception as e:
-            print(f"  distill error ({project}): {type(e).__name__}", flush=True)
+            print(f"  distill error ({project}): {type(e).__name__}: {e}", flush=True)
+            failed = e
+    if failed:
+        raise failed
     return sparks
 
 
@@ -232,7 +238,7 @@ def main():
     print(f"sessions to process: {len(sessions)} (already done: {len(done)})", flush=True)
 
     total_sparks = state.get("sparks", 0)
-    processed = 0
+    processed = failed = 0
 
     def work(item):
         project, path = item
@@ -245,7 +251,11 @@ def main():
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = {pool.submit(work, s): s for s in sessions}
         for fut in as_completed(futures):
-            item, sparks, n = fut.result()
+            try:
+                item, sparks, n = fut.result()
+            except Exception:  # already printed; not marked done, so the next run retries it
+                failed += 1
+                continue
             project, path = item
             processed += 1
             if args.dry_run:
@@ -263,7 +273,7 @@ def main():
 
     if execute:
         STATE_FILE.write_text(json.dumps(state))
-    print(json.dumps({"processed": processed, "total_sparks_pushed": total_sparks, "done": True}), flush=True)
+    print(json.dumps({"processed": processed, "failed": failed, "total_sparks_pushed": total_sparks, "done": True}), flush=True)
 
 
 if __name__ == "__main__":
